@@ -626,6 +626,13 @@ namespace LiquidMac
             m["Ungu"] = "Purple";
             m["Pink"] = "Pink";
             m["Tosca"] = "Teal";
+            m["Warna bilah atas"] = "Menu bar color";
+            m["Transparan: kaca gelap tembus seperti biasa. Warna lain: bilah menu berwarna solid; pada warna terang, teks dan ikon otomatis menjadi gelap."] = "Transparent: the usual see-through dark glass. Other colors: a solid menu bar; on light colors, text and icons turn dark automatically.";
+            m["Transparan"] = "Transparent";
+            m["Hitam"] = "Black";
+            m["Abu-abu gelap"] = "Dark gray";
+            m["Abu-abu muda"] = "Light gray";
+            m["Kaca terang"] = "Light glass";
             m["Membuka arsip\u2026"] = "Opening archive\u2026";
             m["Mengekstrak\u2026"] = "Extracting\u2026";
             m["Arsip tidak bisa diproses: "] = "Could not process the archive: ";

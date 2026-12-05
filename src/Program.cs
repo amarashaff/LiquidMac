@@ -1098,16 +1098,44 @@ namespace LiquidMac
             return dirty;
         }
 
+        // Warna bilah atas (setting BarColor). "transparan" = tampilan asli (kaca gelap tembus).
+        // Warna terang (putih, abu muda, kaca terang, pink) memakai teks & ikon gelap.
+        public static readonly string[] BarColors = { "transparan", "hitam", "abugelap", "abumuda", "putih", "kacaterang", "biru", "navy", "ungu", "hijau", "merah", "pink" };
+        private bool _light;   // latar terang -> teks/ikon gelap
+        private Color _fg = Color.FromArgb(245, 255, 255, 255);
+        private static Color BarBg(string k, out bool light)
+        {
+            light = false;
+            switch (k)
+            {
+                case "hitam": return Color.FromArgb(240, 0, 0, 0);
+                case "abugelap": return Color.FromArgb(240, 58, 58, 62);
+                case "abumuda": light = true; return Color.FromArgb(240, 212, 212, 216);
+                case "putih": light = true; return Color.FromArgb(240, 248, 248, 250);
+                case "kacaterang": light = true; return Color.FromArgb(150, 245, 245, 248);
+                case "biru": return Color.FromArgb(235, 24, 92, 196);
+                case "navy": return Color.FromArgb(240, 18, 30, 66);
+                case "ungu": return Color.FromArgb(235, 88, 52, 150);
+                case "hijau": return Color.FromArgb(235, 26, 112, 72);
+                case "merah": return Color.FromArgb(235, 168, 36, 48);
+                case "pink": light = true; return Color.FromArgb(235, 246, 186, 206);
+                default: return Color.FromArgb(110, 18, 18, 26);
+            }
+        }
+
         protected override void Render()
         {
             G.Clear(Color.Transparent);
             _hits.Clear();
-            using (SolidBrush bg = new SolidBrush(Color.FromArgb(110, 18, 18, 26))) G.FillRectangle(bg, 0, 0, Bw, BarH);
-            using (Pen line = new Pen(Color.FromArgb(40, 255, 255, 255), 1f)) G.DrawLine(line, 0, BarH - 1, Bw, BarH - 1);
+            Color bgc = BarBg(Settings.GetS("BarColor", "transparan"), out _light);
+            _fg = _light ? Color.FromArgb(255, 14, 14, 18) : Color.FromArgb(245, 255, 255, 255);
+            G.TextContrast = _light ? 0 : 4;   // teks gelap di latar terang: gamma rendah agar tidak tipis/pucat
+            using (SolidBrush bg = new SolidBrush(bgc)) G.FillRectangle(bg, 0, 0, Bw, BarH);
+            using (Pen line = new Pen(_light ? Color.FromArgb(40, 0, 0, 0) : Color.FromArgb(40, 255, 255, 255), 1f)) G.DrawLine(line, 0, BarH - 1, Bw, BarH - 1);
 
             float ty = Ui.R((BarH - _menuFont.GetHeight(G)) / 2f);
-            using (SolidBrush white = new SolidBrush(Color.FromArgb(245, 255, 255, 255)))
-            using (SolidBrush dim = new SolidBrush(Color.FromArgb(225, 240, 240, 245)))
+            using (SolidBrush white = new SolidBrush(_fg))
+            using (SolidBrush dim = new SolidBrush(_light ? Color.FromArgb(255, 34, 34, 40) : Color.FromArgb(225, 240, 240, 245)))
             {
                 float x = Ui.Pf(10);
                 Item("apple", "\u2318", _glyphFont, white, ref x, Ui.R((BarH - _glyphFont.GetHeight(G)) / 2f));
@@ -1134,7 +1162,7 @@ namespace LiquidMac
             if (id != _hover && id != _pressed) return;
             RectangleF hr = new RectangleF(r.X, Ui.Pf(3), r.Width, BarH - Ui.Pf(6));
             using (GraphicsPath p = Glass.Round(hr, Ui.Pf(5)))
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(id == _pressed ? 80 : 50, 255, 255, 255)))
+            using (SolidBrush b = _light ? new SolidBrush(Color.FromArgb(id == _pressed ? 60 : 36, 0, 0, 0)) : new SolidBrush(Color.FromArgb(id == _pressed ? 80 : 50, 255, 255, 255)))
                 G.FillPath(b, p);
         }
 
@@ -1212,11 +1240,11 @@ namespace LiquidMac
             int bw = Ui.P(28), bh = Ui.P(14);
             int bx = (int)Math.Round(x), by = (int)Math.Round(cy - bh / 2f);
             int sw = bw + Ui.P(16), sh = bh + 2;
-            string key = (int)Math.Round(pct * 100) + "|" + charging + "|" + bw + "|" + bh;
+            string key = (int)Math.Round(pct * 100) + "|" + charging + "|" + bw + "|" + bh + "|" + _light;
             if (_batSprite == null || key != _batSpriteKey)
             {
                 if (_batSprite != null) _batSprite.Dispose();
-                _batSprite = BatterySprite(pct, charging, bw, bh, sw, sh);
+                _batSprite = BatterySprite(pct, charging, bw, bh, sw, sh, _light);
                 _batSpriteKey = key;
             }
             InterpolationMode im = G.InterpolationMode; PixelOffsetMode pm = G.PixelOffsetMode;
@@ -1226,6 +1254,12 @@ namespace LiquidMac
         }
 
         private static Bitmap BatterySprite(float pct, bool charging, int bw, int bh, int sw, int sh)
+        {
+            return BatterySprite(pct, charging, bw, bh, sw, sh, false);
+        }
+
+        // light = bilah berlatar terang: cangkang & isi gelap, angka putih, petir gelap.
+        private static Bitmap BatterySprite(float pct, bool charging, int bw, int bh, int sw, int sh, bool light)
         {
             const int K = 4;
             Bitmap o = new Bitmap(sw * K, sh * K, PixelFormat.Format32bppPArgb);
@@ -1237,12 +1271,12 @@ namespace LiquidMac
                 RectangleF body = new RectangleF(bx + 0.5f, by + 0.5f, bw - 1, bh - 1);
                 float rad = Ui.Pf(4);
                 using (GraphicsPath bp = Glass.Round(body, rad))
-                using (SolidBrush shell = new SolidBrush(Color.FromArgb(150, 255, 255, 255))) g.FillPath(shell, bp);
+                using (SolidBrush shell = new SolidBrush(light ? Color.FromArgb(95, 0, 0, 0) : Color.FromArgb(150, 255, 255, 255))) g.FillPath(shell, bp);
                 // kutub
                 RectangleF nub = new RectangleF(bx + bw + Ui.Pf(1), by + bh / 2f - Ui.Pf(2.5), Ui.Pf(2), Ui.Pf(5));
-                using (GraphicsPath np = Glass.Round(nub, Ui.Pf(1))) using (SolidBrush nb = new SolidBrush(Color.FromArgb(110, 255, 255, 255))) g.FillPath(nb, np);
+                using (GraphicsPath np = Glass.Round(nub, Ui.Pf(1))) using (SolidBrush nb = new SolidBrush(light ? Color.FromArgb(90, 0, 0, 0) : Color.FromArgb(110, 255, 255, 255))) g.FillPath(nb, np);
                 // isi sesuai level
-                Color fc = charging ? Color.FromArgb(255, 52, 199, 89) : pct <= 0.2f ? Color.FromArgb(255, 255, 69, 58) : Color.FromArgb(255, 255, 255, 255);
+                Color fc = charging ? Color.FromArgb(255, 52, 199, 89) : pct <= 0.2f ? Color.FromArgb(255, 255, 69, 58) : light ? Color.FromArgb(255, 30, 30, 34) : Color.FromArgb(255, 255, 255, 255);
                 float fw = Math.Max(rad * 1.2f, (bw - 1) * pct);
                 RectangleF fill = new RectangleF(body.X, body.Y, fw, body.Height);
                 using (GraphicsPath bp = Glass.Round(body, rad))
@@ -1260,7 +1294,7 @@ namespace LiquidMac
                     sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
                     RectangleF tr = new RectangleF(bx, by + 0.35f, bw, bh);
                     // satu warna gelap di atas isi & cangkang terang: tidak ada angka yang terbelah dua warna
-                    using (SolidBrush d = new SolidBrush(Color.FromArgb(255, 16, 16, 20))) g.DrawString(txt, f, d, tr, sf);
+                    using (SolidBrush d = new SolidBrush(light ? Color.White : Color.FromArgb(255, 16, 16, 20))) g.DrawString(txt, f, d, tr, sf);
                 }
                 // petir vektor saat dicas
                 if (charging)
@@ -1269,7 +1303,7 @@ namespace LiquidMac
                     PointF[] bolt = {
                         new PointF(lx + lw * 0.62f, ly), new PointF(lx, ly + lh * 0.58f), new PointF(lx + lw * 0.45f, ly + lh * 0.58f),
                         new PointF(lx + lw * 0.34f, ly + lh), new PointF(lx + lw, ly + lh * 0.40f), new PointF(lx + lw * 0.55f, ly + lh * 0.40f) };
-                    using (SolidBrush bb = new SolidBrush(Color.White)) g.FillPolygon(bb, bolt);
+                    using (SolidBrush bb = new SolidBrush(light ? Color.FromArgb(255, 30, 30, 34) : Color.White)) g.FillPolygon(bb, bolt);
                 }
             }
             return o;
@@ -1288,8 +1322,9 @@ namespace LiquidMac
         private void DrawControl(float x, float cy)
         {
             // ikon Control Center: dua sakelar
-            using (Pen pen = new Pen(Color.FromArgb(235, 255, 255, 255), Ui.Pf(1.3)))
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 255, 255, 255)))
+            Color cc = _light ? Color.FromArgb(235, 22, 22, 26) : Color.FromArgb(235, 255, 255, 255);
+            using (Pen pen = new Pen(cc, Ui.Pf(1.3)))
+            using (SolidBrush b = new SolidBrush(cc))
             {
                 RectangleF a = new RectangleF(x, cy - Ui.Pf(6), Ui.Pf(13), Ui.Pf(5.5));
                 RectangleF c = new RectangleF(x, cy + Ui.Pf(0.5), Ui.Pf(13), Ui.Pf(5.5));
@@ -4246,6 +4281,7 @@ namespace LiquidMac
         public void SetDockLedColor(string c) { Settings.SetS("DockLedColor", c); _dock.Invalidate2(); }
         public void SetIdleStyle(string st) { Settings.SetS("IslandIdleStyle", st); _notch.PlayIdle(); }
         public void SetNotchGlow(string key, string v) { Settings.SetS(key, v); _notch.Invalidate2(); }
+        public void SetBarColor(string v) { Settings.SetS("BarColor", v); _bar.Invalidate2(); }
         public void SetDockGlow(string key, string v) { Settings.SetS(key, v); _dock.Invalidate2(); }
         public void LanguageChanged() { try { Weather.Refresh(true); _bar.Invalidate2(); _notch.Invalidate2(); _dock.ReloadItems(); } catch (Exception ex) { Log.Write("lang: " + ex.Message); } }
         public void SetDockDot(string c) { Settings.SetS("DockDotColor", c); _dock.Invalidate2(); }
@@ -4399,6 +4435,12 @@ namespace LiquidMac
                     st.Stop();
                     string d = Program.SnapshotDir; Directory.CreateDirectory(d);
                     _bar.Snapshot(Path.Combine(d, "bar.png"));
+                    if (Environment.GetEnvironmentVariable("LM_BARX") != null)   // uji warna bilah atas: bar-<warna>.png
+                    {
+                        string b0 = Settings.GetS("BarColor", "transparan");
+                        foreach (string bc in TopBarForm.BarColors) { Settings.SetTemp("BarColor", bc); _bar.Snapshot(Path.Combine(d, "bar-" + bc + ".png")); }
+                        Settings.SetTemp("BarColor", b0);
+                    }
                     _dock.Snapshot(Path.Combine(d, "dock.png"));
                     _notch.ForceExpand(); _notch.Snapshot(Path.Combine(d, "notch.png"));
                     _notch.SnapshotCards(d);
@@ -5134,6 +5176,14 @@ namespace LiquidMac
             ToggleCard(L.T("Layar kunci gaya macOS"), L.T("Gambar layar kunci minimalis dari wallpaper Anda + kartu cuaca kecil di bawah jam, tanpa iklan Spotlight. Ikut diperbarui saat wallpaper atau cuaca berganti."), "MacLock");
             ToggleCard(L.T("Layar kunci animasi"), L.T("Saat mengunci lewat LiquidMac, tampil dulu wallpaper cair bergerak, jam, dan cuaca. Klik atau tombol apa saja membuka layar kunci Windows; terkunci otomatis setelah 1 menit."), "LockAnim");
             ToggleCard(L.T("Profil di bilah atas"), L.T("Foto pengguna di bilah menu; klik untuk info akun, perangkat, prosesor, memori, penyimpanan, dan baterai."), "BarProfile");
+            {
+                string[] bk = TopBarForm.BarColors;
+                EventHandler[] ba = new EventHandler[bk.Length];
+                for (int i = 0; i < bk.Length; i++) { string bv = bk[i]; ba[i] = delegate { _app.SetBarColor(bv); }; }
+                ChoiceCard(L.T("Warna bilah atas"), L.T("Transparan: kaca gelap tembus seperti biasa. Warna lain: bilah menu berwarna solid; pada warna terang, teks dan ikon otomatis menjadi gelap."),
+                    new string[] { L.T("Transparan"), L.T("Hitam"), L.T("Abu-abu gelap"), L.T("Abu-abu muda"), L.T("Putih"), L.T("Kaca terang"), L.T("Biru"), "Navy", L.T("Ungu"), L.T("Hijau"), L.T("Merah"), L.T("Pink") },
+                    ba, delegate { int i = Idx(bk, Settings.GetS("BarColor", "transparan")); return i < 0 ? 0 : i; });
+            }
 
             Section("Start & Launchpad");
             ToggleCard(L.T("Tombol Windows membuka Launchpad"), L.T("Tekan tombol Windows untuk Launchpad (semua aplikasi + pencarian, latar blur). Ctrl+Esc tetap membuka Start bawaan."), "WinKeyLaunchpad");
@@ -5571,7 +5621,7 @@ namespace LiquidMac
 
         public static void RequestSettings() { if (SettingsRequested != null) SettingsRequested(); }
 
-        public const string Version = "1.7.40";
+        public const string Version = "1.7.41";
         public const string DonateUrl = "https://saweria.co/aashaf";
         public const string RepoUrl = "https://github.com/amarashaff/LiquidMac";
 

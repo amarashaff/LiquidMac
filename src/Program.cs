@@ -4460,6 +4460,7 @@ namespace LiquidMac
                     if (Environment.GetEnvironmentVariable("LM_NOTCHPETS") != null) { try { _notch.SnapshotPets(d); } catch (Exception ex) { Log.Write("notch pets: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_WIDGETS") != null) { try { _dock.SnapshotWidgets(d); } catch (Exception ex) { Log.Write("widget snap: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_SPOT") != null) { try { SpotlightForm.Snapshot(d, Environment.GetEnvironmentVariable("LM_SPOT")); } catch (Exception ex) { Log.Write("spot snap: " + ex); } }
+                    if (Environment.GetEnvironmentVariable("LM_STICKY") != null) { try { StickyNoteForm.SnapshotTest(d); } catch (Exception ex) { Log.Write("sticky snap: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_CARDS") != null) { try { CardWidgets.SnapshotAll(d); _notch.SnapshotSkins(d); } catch (Exception ex) { Log.Write("cards snap: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_DOCKX") != null) { try { _dock.SnapshotStyles(d); } catch (Exception ex) { Log.Write("dock snap: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_WALLX") != null) { try { Wallpaper.GenerateSamudra(Path.Combine(d, "wallpaper-samudra.png"), 1920, 1080); } catch (Exception ex) { Log.Write("wall snap: " + ex); } }
@@ -4490,7 +4491,7 @@ namespace LiquidMac
         }
 
         // ---------- API untuk jendela Pengaturan ----------
-        private static readonly string[] OffByDefault = { "HideTaskbar", "MacSounds", "CleanDesktop", "MacFont", "MacCursor", "MacCursorLarge", "MacLock", "LockAnim", "IslandHidden", "FlatFrames", "MacShadows", "TaskbarCornerOnly", "NotchGlow", "FinderDocPreview", "DockGlow", "DockWidgetRam", "DockWidgetWeather", "DockWidgetBattery", "DockWidgetCards", "DesktopWidgets", "LockWidgets" };
+        private static readonly string[] OffByDefault = { "HideTaskbar", "MacSounds", "CleanDesktop", "MacFont", "MacCursor", "MacCursorLarge", "MacLock", "LockAnim", "IslandHidden", "FlatFrames", "MacShadows", "TaskbarCornerOnly", "NotchGlow", "FinderDocPreview", "DockGlow", "DockWidgetRam", "DockWidgetWeather", "DockWidgetBattery", "DockWidgetCards", "DesktopWidgets", "LockWidgets", "StickyNote" };
         public bool Get(string key) { return Settings.Get(key, Array.IndexOf(OffByDefault, key) < 0); }
 
         // Tangkapan layar, privasi, font, kursor, layar kunci
@@ -4501,6 +4502,7 @@ namespace LiquidMac
             if (MacShadows.Enabled) MacShadows.Start(); else MacShadows.RestoreSystem();
             if (TaskbarGate.Enabled) TaskbarGate.Start();
             if (DesktopWidgetsForm.Enabled) DesktopWidgetsForm.Start();
+            if (StickyNoteForm.Enabled) StickyNoteForm.Start();
             if (Settings.Get("IslandPrivacy", true)) PrivacyWatch.Start(_notch);
             try { if (Settings.Get("MacFont", false) && !MacFont.Applied) MacFont.Apply(); } catch (Exception ex) { Log.Write("font: " + ex.Message); }
             try { if (Settings.Get("MacCursor", false) && !MacCursor.Applied) MacCursor.Apply(Settings.Get("MacCursorLarge", false)); } catch (Exception ex) { Log.Write("cursor: " + ex.Message); }
@@ -4605,6 +4607,7 @@ namespace LiquidMac
             if (key == "MacShadows") { if (on) MacShadows.Start(); else MacShadows.Stop(); }
             if (key == "Spotlight") { if (on) Spotlight.StartHotkey(); else Spotlight.StopHotkey(); }
             if (key == "DesktopWidgets") { if (on) DesktopWidgetsForm.Start(); else DesktopWidgetsForm.Stop(); }
+            if (key == "StickyNote") { if (on) StickyNoteForm.Start(); else StickyNoteForm.Stop(); }
             if (key == "LockWidgets" && Settings.Get("MacLock", false)) MacLock.ApplyAsync();
             if (key == "TaskbarCornerOnly") { if (on) TaskbarGate.Start(); else TaskbarGate.Stop(); }
             if (key == "IslandPrivacy") { if (on) PrivacyWatch.Start(_notch); else PrivacyWatch.Stop(); }
@@ -5240,6 +5243,7 @@ namespace LiquidMac
             ToggleCard(L.T("Widget baterai di Dock"), L.T("Ubin kaca dengan ikon dan persentase baterai. Klik untuk membuka panel baterai."), "DockWidgetBattery");
             ToggleCard(L.T("Widget kartu di Dock"), L.T("Dua kartu kaca kecil di ujung Dock: kalender (hari & tanggal) dan cuaca (ikon & suhu). Klik kalender untuk membuka Pusat Notifikasi."), "DockWidgetCards");
             ToggleCard(L.T("Widget kartu di desktop"), L.T("Kartu Kalender (tanggal, bulan ini, pengingat berikutnya) dan Cuaca di pojok kanan atas desktop, di bawah semua jendela. Klik kanan untuk menyembunyikan."), "DesktopWidgets");
+            ToggleCard(L.T("Catatan tempel di desktop"), L.T("Kartu catatan bergaya Stickies di desktop, di bawah semua jendela. Bisa berisi catatan bebas dan to-do yang dicentang langsung di kartu. Klik untuk menulis, seret untuk memindahkan, klik kanan untuk warna."), "StickyNote");
             ToggleCard(L.T("Widget kartu di layar kunci"), L.T("Kartu Kalender dan Cuaca di layar kunci (gambar layar kunci gaya macOS dan layar kunci animasi), menggantikan pil cuaca kecil."), "LockWidgets");
             ToggleCard(L.T("Inisial profil browser"), L.T("Ikon Chrome/Edge/Brave yang sedang berjalan diberi badge inisial profil (warna sesuai profil) di pojok kanan bawah."), "DockBrowserProfile");
             ToggleCard(L.T("Papan Dock"), L.T("Papan kaca tipis di bawah ikon (gaya rak macOS klasik)."), "DockShelf");
@@ -5621,7 +5625,7 @@ namespace LiquidMac
 
         public static void RequestSettings() { if (SettingsRequested != null) SettingsRequested(); }
 
-        public const string Version = "1.7.41";
+        public const string Version = "1.7.42";
         public const string DonateUrl = "https://saweria.co/aashaf";
         public const string RepoUrl = "https://github.com/amarashaff/LiquidMac";
 

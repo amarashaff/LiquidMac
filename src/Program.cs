@@ -4452,7 +4452,6 @@ namespace LiquidMac
                     if (Environment.GetEnvironmentVariable("LM_FINDER") != null) { try { FinderForm.Snapshot(d); } catch (Exception ex) { Log.Write("finder snap: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_ANIMBIG") != null) { try { WinAnim.TestBig(d); } catch (Exception ex) { Log.Write("animbig: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_SHADOW") != null) { try { WinAnim.TestShadow(d); } catch (Exception ex) { Log.Write("shadow: " + ex); } }
-                    if (Environment.GetEnvironmentVariable("LM_TWIST") != null) { try { WinAnim.TestTwist(d); } catch (Exception ex) { Log.Write("twist: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_ANIMFPS") != null) { try { WinAnim.TestFps(d); } catch (Exception ex) { Log.Write("anim fps: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_INFO") != null) { try { string[] ip = Environment.GetEnvironmentVariable("LM_INFO").Split('|'); for (int ii = 0; ii < ip.Length; ii++) FinderInfoForm.SnapshotTo(ip[ii], Path.Combine(d, "info-" + ii + ".png")); } catch (Exception ex) { Log.Write("info snap: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_TLTEST") != null) { try { _notch.TestTl(d, _dock); } catch (Exception ex) { Log.Write("tl test: " + ex); } }
@@ -4492,7 +4491,7 @@ namespace LiquidMac
         }
 
         // ---------- API untuk jendela Pengaturan ----------
-        private static readonly string[] OffByDefault = { "HideTaskbar", "MacSounds", "CleanDesktop", "MacFont", "MacCursor", "MacCursorLarge", "MacLock", "LockAnim", "IslandHidden", "FlatFrames", "MacShadows", "TaskbarCornerOnly", "NotchGlow", "FinderDocPreview", "DockGlow", "DockWidgetRam", "DockWidgetWeather", "DockWidgetBattery", "DockWidgetCards", "DesktopWidgets", "LockWidgets", "StickyNote", "GenieTwist" };
+        private static readonly string[] OffByDefault = { "HideTaskbar", "MacSounds", "CleanDesktop", "MacFont", "MacCursor", "MacCursorLarge", "MacLock", "LockAnim", "IslandHidden", "FlatFrames", "MacShadows", "TaskbarCornerOnly", "NotchGlow", "FinderDocPreview", "DockGlow", "DockWidgetRam", "DockWidgetWeather", "DockWidgetBattery", "DockWidgetCards", "DesktopWidgets", "LockWidgets", "StickyNote" };
         public bool Get(string key) { return Settings.Get(key, Array.IndexOf(OffByDefault, key) < 0); }
 
         // Tangkapan layar, privasi, font, kursor, layar kunci
@@ -5279,7 +5278,6 @@ namespace LiquidMac
 
             Section(L.T("Jendela & Desktop"));
             ToggleCard(L.T("Animasi jendela LiquidMac"), L.T("Minimize mengecil ke ikon Dock, buka dari Dock membesar, zoom halus, dan traffic light ikut beranimasi. Animasi bawaan Windows dimatikan selama aktif."), "MacWindowAnim");
-            ToggleCard(L.T("Efek pusaran angin"), L.T("Saat minimize ke Dock dan buka dari Dock, jendela berpilin seperti angin puting beliung sambil tetap tersedot ke ikon."), "GenieTwist");
             ToggleCard(L.T("Suara animasi jendela"), L.T("Bunyi \"gelembung\" lembut saat minimize ke Dock dan saat dibuka dari Dock."), "WindowAnimSound");
             ToggleCard(L.T("Frame jendela tipis & kotak"), L.T("Semua jendela memakai sudut siku (tidak membulat) dan tanpa garis tepi. Dimatikan = kembali ke bingkai Windows 11."), "FlatFrames");
             ToggleCard(L.T("Bayangan jendela gaya macOS"), L.T("Bayangan bawaan Windows dimatikan, diganti bayangan lembut buatan LiquidMac: lebih lebar dan gelap untuk jendela aktif. Dimatikan = kembali ke bayangan Windows."), "MacShadows");
@@ -5627,7 +5625,7 @@ namespace LiquidMac
 
         public static void RequestSettings() { if (SettingsRequested != null) SettingsRequested(); }
 
-        public const string Version = "1.7.44";
+        public const string Version = "1.7.45";
         public const string DonateUrl = "https://saweria.co/aashaf";
         public const string RepoUrl = "https://github.com/amarashaff/LiquidMac";
 

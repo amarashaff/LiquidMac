@@ -559,8 +559,6 @@ namespace LiquidMac
             m["Frame jendela tipis & kotak"] = "Thin & square window frames";
             m["Hari Ini"] = "Today";
             m["Bayangan jendela gaya macOS"] = "macOS-style window shadows";
-            m["Efek pusaran angin"] = "Twister effect";
-            m["Saat minimize ke Dock dan buka dari Dock, jendela berpilin seperti angin puting beliung sambil tetap tersedot ke ikon."] = "When minimizing to and opening from the Dock, the window twists like a whirlwind while still being sucked into the icon.";
             m["Bayangan bawaan Windows dimatikan, diganti bayangan lembut buatan LiquidMac: lebih lebar dan gelap untuk jendela aktif. Dimatikan = kembali ke bayangan Windows."] = "Windows' own shadows are turned off and replaced with soft LiquidMac shadows: wider and darker for the active window. Turned off = back to Windows shadows.";
             m["Semua jendela memakai sudut siku (tidak membulat) dan tanpa garis tepi. Dimatikan = kembali ke bingkai Windows 11."] = "All windows get square corners (not rounded) and no border line. Off = back to Windows 11 frames.";
             m["Finder gaya macOS"] = "macOS-style Finder";

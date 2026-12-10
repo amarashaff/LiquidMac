@@ -592,6 +592,7 @@ namespace LiquidMac
             _union = Genie ? Rectangle.Union(_win, _icon) : scr;
             if (Genie && !_pocket) { Rectangle sw = _win; sw.Inflate(ShadowR, ShadowR); sw.Offset(0, ShadowDy); _union = Rectangle.Union(_union, sw); }
             if (Genie && !_pocket) { string mst = WinAnim.MinStyle; _jelly = mst == "jeli"; _fold = mst == "lipat"; _matrix = mst == "matrix"; }
+            if (_matrix) _ms = (int)(_ms * 1.4);   // Kode Matriks diperlambat agar terurai lebih halus
             if (_jelly)
             {
                 Rectangle ir = _icon; ir.Inflate(_icon.Width / 2 + 4, _icon.Height / 2 + 4); _union = Rectangle.Union(_union, ir);   // pantulan
@@ -1334,16 +1335,19 @@ namespace LiquidMac
                         if (!glyph)
                         {
                             double sz = cs * (sub == 0 ? 0.5 : 0.24 + 0.2 * r3) * (1 - 0.6 * q) * (1 - 0.5 * Smooth((s - 0.84) / 0.16));
-                            int qs = Math.Max(1, (int)Math.Round(sz));
-                            int qx0 = (int)Math.Round(px - sz / 2) - _union.Left, qy0 = (int)Math.Round(py - sz / 2) - _union.Top;
-                            int ga = (int)(g * 255);
-                            uint pc = (uint)(lum * ga / 255);
-                            int inv2 = 255 - ga;
-                            for (int y = Math.Max(0, qy0); y < Math.Min(H, qy0 + qs); y++)
+                            sz = Math.Max(1.0, sz);
+                            double fx0 = px - sz / 2 - _union.Left, fy0 = py - sz / 2 - _union.Top, fx1 = fx0 + sz, fy1 = fy0 + sz;
+                            int qx0 = (int)Math.Floor(fx0), qy0 = (int)Math.Floor(fy0), qx1 = (int)Math.Ceiling(fx1), qy1 = (int)Math.Ceiling(fy1);
+                            for (int y = Math.Max(0, qy0); y < Math.Min(H, qy1); y++)
                             {
+                                double cy = Math.Min(y + 1, fy1) - Math.Max(y, fy0);
                                 uint* row = (uint*)((byte*)_bits + (long)y * _stride);
-                                for (int x = Math.Max(0, qx0); x < Math.Min(W, qx0 + qs); x++)
+                                for (int x = Math.Max(0, qx0); x < Math.Min(W, qx1); x++)
                                 {
+                                    double cxv = Math.Min(x + 1, fx1) - Math.Max(x, fx0);
+                                    int ga = (int)(g * cxv * cy * 255);
+                                    if (ga <= 0) continue;
+                                    int inv2 = 255 - ga; uint pc = (uint)(lum * ga / 255);
                                     uint c = row[x];
                                     uint A = (uint)(((int)(c >> 24) * inv2) / 255 + ga);
                                     uint Rr = (uint)(((int)((c >> 16) & 0xFF) * inv2) / 255) + pc, G2 = (uint)(((int)((c >> 8) & 0xFF) * inv2) / 255) + pc, B2 = (uint)(((int)(c & 0xFF) * inv2) / 255) + pc;
@@ -1351,22 +1355,28 @@ namespace LiquidMac
                                     row[x] = (A << 24) | (Rr << 16) | (G2 << 8) | B2;
                                 }
                             }
-                            if (qx0 < gx0) gx0 = qx0; if (qy0 < gy0) gy0 = qy0; if (qx0 + qs > gx1) gx1 = qx0 + qs; if (qy0 + qs > gy1) gy1 = qy0 + qs;
+                            if (qx0 < gx0) gx0 = qx0; if (qy0 < gy0) gy0 = qy0; if (qx1 > gx1) gx1 = qx1; if (qy1 > gy1) gy1 = qy1;
                             continue;
                         }
-                        int gx = (int)(px - cs / 2.0) - _union.Left, gy = (int)(py - cs / 2.0) - _union.Top;
-                        if (gx >= W || gy >= H || gx + cs <= 0 || gy + cs <= 0) continue;
+                        double gfx = px - cs / 2.0 - _union.Left, gfy = py - cs / 2.0 - _union.Top;
+                        int gx = (int)Math.Floor(gfx), gy = (int)Math.Floor(gfy);
+                        int wx = (int)((gfx - gx) * 256), wy = (int)((gfy - gy) * 256);   // pecahan posisi (0..255)
+                        if (gx >= W || gy >= H || gx + cs + 1 <= 0 || gy + cs + 1 <= 0) continue;
                         byte[] a = _atlas[(_mhash[idx] + tick + (_mhash[idx] & 7) * (tick / 3)) % _atlas.Length];
                         double hc = Smooth(s / 0.5);                      // monokrom: mulai dari kecerahan gambar -> abu-abu terang
                         double cr = Lerp(lum, 205, hc), cg = Lerp(lum, 208, hc), cb = Lerp(lum, 212, hc);
                         int gi = (int)(g * 256);
-                        for (int y = 0; y < cs; y++)
+                        for (int y = 0; y <= cs; y++)
                         {
                             int yy = gy + y; if (yy < 0 || yy >= H) continue;
                             uint* row = (uint*)((byte*)_bits + (long)yy * _stride);
-                            for (int x = 0; x < cs; x++)
+                            for (int x = 0; x <= cs; x++)
                             {
-                                int m = a[y * cs + x]; if (m == 0) continue;
+                                // atlas digeser (wx, wy)/256 piksel: campuran 4 piksel tetangga
+                                int m00 = (x < cs && y < cs) ? a[y * cs + x] : 0, m10 = (x > 0 && y < cs) ? a[y * cs + x - 1] : 0;
+                                int m01 = (x < cs && y > 0) ? a[(y - 1) * cs + x] : 0, m11 = (x > 0 && y > 0) ? a[(y - 1) * cs + x - 1] : 0;
+                                int m = ((m00 * (256 - wx) + m10 * wx) * (256 - wy) + (m01 * (256 - wx) + m11 * wx) * wy) >> 16;
+                                if (m == 0) continue;
                                 int xx = gx + x; if (xx < 0 || xx >= W) continue;
                                 int al = (m * gi) >> 8; if (al <= 0) continue;
                                 uint c = row[xx]; int inv = 255 - al;
@@ -1378,7 +1388,7 @@ namespace LiquidMac
                                 row[xx] = (A << 24) | (Rr << 16) | (G << 8) | B;
                             }
                         }
-                        if (gx < gx0) gx0 = gx; if (gy < gy0) gy0 = gy; if (gx + cs > gx1) gx1 = gx + cs; if (gy + cs > gy1) gy1 = gy + cs;
+                        if (gx < gx0) gx0 = gx; if (gy < gy0) gy0 = gy; if (gx + cs + 1 > gx1) gx1 = gx + cs + 1; if (gy + cs + 1 > gy1) gy1 = gy + cs + 1;
                     }
                 }
             if (gx1 >= 0) Grow(Math.Max(0, gx0), Math.Max(0, gy0), Math.Min(W, gx1), Math.Min(H, gy1));

@@ -5279,10 +5279,10 @@ namespace LiquidMac
 
             Section(L.T("Jendela & Desktop"));
             ToggleCard(L.T("Animasi jendela LiquidMac"), L.T("Minimize mengecil ke ikon Dock, buka dari Dock membesar, zoom halus, dan traffic light ikut beranimasi. Animasi bawaan Windows dimatikan selama aktif."), "MacWindowAnim");
-            ChoiceCard(L.T("Gaya animasi minimize"), L.T("Genie: tersedot ke ikon Dock. Jeli: melompat ke ikon sambil bergoyang lalu memantul. Lipat Kertas: terlipat seperti akordeon lalu meluncur ke ikon."),
-                new string[] { "Genie", L.T("Jeli"), L.T("Lipat Kertas") },
-                new EventHandler[] { delegate { Settings.SetS("MinimizeStyle", "genie"); }, delegate { Settings.SetS("MinimizeStyle", "jeli"); }, delegate { Settings.SetS("MinimizeStyle", "lipat"); } },
-                delegate { return Idx(new string[] { "genie", "jeli", "lipat" }, WinAnim.MinStyle); });
+            ChoiceCard(L.T("Gaya animasi minimize"), L.T("Genie: tersedot ke ikon Dock. Jeli: melompat ke ikon sambil bergoyang lalu memantul. Lipat Kertas: terlipat seperti akordeon lalu meluncur ke ikon. Kode Matriks: terurai menjadi karakter kode hijau yang memudar ke ikon."),
+                new string[] { "Genie", L.T("Jeli"), L.T("Lipat Kertas"), L.T("Kode Matriks") },
+                new EventHandler[] { delegate { Settings.SetS("MinimizeStyle", "genie"); }, delegate { Settings.SetS("MinimizeStyle", "jeli"); }, delegate { Settings.SetS("MinimizeStyle", "lipat"); }, delegate { Settings.SetS("MinimizeStyle", "matrix"); } },
+                delegate { return Idx(new string[] { "genie", "jeli", "lipat", "matrix" }, WinAnim.MinStyle); });
             ToggleCard(L.T("Suara animasi jendela"), L.T("Bunyi \"gelembung\" lembut saat minimize ke Dock dan saat dibuka dari Dock."), "WindowAnimSound");
             ToggleCard(L.T("Frame jendela tipis & kotak"), L.T("Semua jendela memakai sudut siku (tidak membulat) dan tanpa garis tepi. Dimatikan = kembali ke bingkai Windows 11."), "FlatFrames");
             ToggleCard(L.T("Bayangan jendela gaya macOS"), L.T("Bayangan bawaan Windows dimatikan, diganti bayangan lembut buatan LiquidMac: lebih lebar dan gelap untuk jendela aktif. Dimatikan = kembali ke bayangan Windows."), "MacShadows");
@@ -5630,7 +5630,7 @@ namespace LiquidMac
 
         public static void RequestSettings() { if (SettingsRequested != null) SettingsRequested(); }
 
-        public const string Version = "1.7.47";
+        public const string Version = "1.7.48";
         public const string DonateUrl = "https://saweria.co/aashaf";
         public const string RepoUrl = "https://github.com/amarashaff/LiquidMac";
 

@@ -560,9 +560,10 @@ namespace LiquidMac
             m["Hari Ini"] = "Today";
             m["Bayangan jendela gaya macOS"] = "macOS-style window shadows";
             m["Gaya animasi minimize"] = "Minimize animation style";
-            m["Genie: tersedot ke ikon Dock. Jeli: melompat ke ikon sambil bergoyang lalu memantul. Lipat Kertas: terlipat seperti akordeon lalu meluncur ke ikon."] = "Genie: sucked into the Dock icon. Jelly: hops to the icon with a wobble and a bounce. Paper Fold: folds like an accordion, then slides into the icon.";
+            m["Genie: tersedot ke ikon Dock. Jeli: melompat ke ikon sambil bergoyang lalu memantul. Lipat Kertas: terlipat seperti akordeon lalu meluncur ke ikon. Kode Matriks: terurai menjadi karakter kode hijau yang memudar ke ikon."] = "Genie: sucked into the Dock icon. Jelly: hops to the icon with a wobble and a bounce. Paper Fold: folds like an accordion, then slides into the icon. Matrix Code: dissolves into green code characters that fade into the icon.";
             m["Jeli"] = "Jelly";
             m["Lipat Kertas"] = "Paper Fold";
+            m["Kode Matriks"] = "Matrix Code";
             m["Bayangan bawaan Windows dimatikan, diganti bayangan lembut buatan LiquidMac: lebih lebar dan gelap untuk jendela aktif. Dimatikan = kembali ke bayangan Windows."] = "Windows' own shadows are turned off and replaced with soft LiquidMac shadows: wider and darker for the active window. Turned off = back to Windows shadows.";
             m["Semua jendela memakai sudut siku (tidak membulat) dan tanpa garis tepi. Dimatikan = kembali ke bingkai Windows 11."] = "All windows get square corners (not rounded) and no border line. Off = back to Windows 11 frames.";
             m["Finder gaya macOS"] = "macOS-style Finder";

@@ -27,7 +27,7 @@ namespace LiquidMac
         public static IntPtr[] KeepAbove = new IntPtr[0];   // notch & bilah atas tetap di atas jendela animasi
         public static string ForceStyle;   // untuk render promo
         // Gaya minimize (setting MinimizeStyle): genie (bawaan) | jeli | lipat.
-        public static string MinStyle { get { if (ForceStyle == "jeli" || ForceStyle == "lipat") return ForceStyle; if (ForceStyle != null) return "genie"; string s = Settings.GetS("MinimizeStyle", "genie"); return s == "jeli" || s == "lipat" ? s : "genie"; } }
+        public static string MinStyle { get { if (ForceStyle == "jeli" || ForceStyle == "lipat" || ForceStyle == "matrix") return ForceStyle; if (ForceStyle != null) return "genie"; string s = Settings.GetS("MinimizeStyle", "genie"); return s == "jeli" || s == "lipat" || s == "matrix" ? s : "genie"; } }
         // "genie" (bawaan) atau "pocket" (Kantong Ajaib: kantong terbuka, jendela berputar masuk/keluar)
         // Kantong Ajaib dinonaktifkan (v1.7.9): selalu genie, kecuali render promo yang memaksa lewat ForceStyle.
         public static bool PocketStyle { get { return ForceStyle == "pocket"; } }   // jendela animasi ditaruh tepat di bawah Dock: tersedot ke BELAKANG ikon
@@ -269,8 +269,8 @@ namespace LiquidMac
                     g.FillRectangle(Brushes.DarkSlateGray, 0, 0, 800, 36);
                     g.FillEllipse(Brushes.OrangeRed, 40, 120, 180, 180);
                 }
-                string[] st = { "jeli", "lipat" }, pf = { "j", "f" };
-                for (int i = 0; i < 2; i++)
+                string[] st = { "jeli", "lipat", "matrix" }, pf = { "j", "f", "m" };
+                for (int i = 0; i < 3; i++)
                 {
                     ForceStyle = st[i];
                     new AnimForm(new Bitmap(img), new Rectangle(200, 100, 800, 500), new Rectangle(560, 900, 48, 48), 480, AnimForm.Mode.Minimize, null).PromoRender(dir, pf[i] + "m", 60);
@@ -539,7 +539,7 @@ namespace LiquidMac
 
         private bool Genie { get { return _mode != Mode.Zoom; } }
         private readonly bool _pocket;
-        private readonly bool _jelly, _fold;
+        private readonly bool _jelly, _fold, _matrix;
         private Bitmap _small, _gbmp;
         private Graphics _g;
         private string _promoDir, _promoPrefix;
@@ -591,7 +591,7 @@ namespace LiquidMac
             _pocket = Genie && WinAnim.PocketStyle;
             _union = Genie ? Rectangle.Union(_win, _icon) : scr;
             if (Genie && !_pocket) { Rectangle sw = _win; sw.Inflate(ShadowR, ShadowR); sw.Offset(0, ShadowDy); _union = Rectangle.Union(_union, sw); }
-            if (Genie && !_pocket) { string mst = WinAnim.MinStyle; _jelly = mst == "jeli"; _fold = mst == "lipat"; }
+            if (Genie && !_pocket) { string mst = WinAnim.MinStyle; _jelly = mst == "jeli"; _fold = mst == "lipat"; _matrix = mst == "matrix"; }
             if (_jelly)
             {
                 Rectangle ir = _icon; ir.Inflate(_icon.Width / 2 + 4, _icon.Height / 2 + 4); _union = Rectangle.Union(_union, ir);   // pantulan
@@ -712,7 +712,8 @@ namespace LiquidMac
 
         private void Setup()
         {
-            if (Genie && !_pocket && _shadow == null) BuildShadow();   // sebelum jam animasi berjalan: frame pertama tidak tertahan
+            if (Genie && !_pocket && _shadow == null) BuildShadow();
+            if (_matrix && _atlas == null) MatrixSetup();   // sebelum jam animasi berjalan   // sebelum jam animasi berjalan: frame pertama tidak tertahan
             IntPtr scr = GetDC(IntPtr.Zero);
             _srcDc = CreateCompatibleDC(scr);
             _srcBmp = _img.GetHbitmap(Color.Black);
@@ -1109,6 +1110,176 @@ namespace LiquidMac
             _fN = 0;
         }
 
+        // ---------- Kode Matriks ----------
+        // Jendela terurai per sel: gambar memudar lembut, sel berubah jadi karakter kode hijau yang berganti-ganti,
+        // lalu melayang ke ikon Dock sambil memudar. Sel terjauh dari Dock terurai lebih dulu.
+        private const double MDur = 0.45;
+        private double _mp;
+        private const string MChars = "0123456789ABCDEFXZ$#@%&*+=<>/\\|:;{}[]?!~^";
+        private int _mcs, _mcols, _mrows;
+        private double[] _mdel, _mdmin, _mdmax; private int[] _mhash;
+        private byte[][] _atlas;
+
+        private void MatrixSetup()
+        {
+            Rectangle S = _win;
+            _mcs = Math.Max(Ui.P(14), Math.Min(Ui.P(22), (int)Math.Sqrt(S.Width * (double)S.Height / 2500.0)));
+            _mcols = Math.Max(1, (S.Width + _mcs - 1) / _mcs); _mrows = Math.Max(1, (S.Height + _mcs - 1) / _mcs);
+            int n = _mcols * _mrows;
+            _mdel = new double[n]; _mhash = new int[n];
+            double icx = _icon.Left + _icon.Width / 2.0, icy = _icon.Top + _icon.Height / 2.0, maxD = 1;
+            double[] dist = new double[n];
+            for (int j = 0; j < _mrows; j++)
+                for (int i = 0; i < _mcols; i++)
+                {
+                    double cx = S.Left + (i + 0.5) * _mcs, cy = S.Top + (j + 0.5) * _mcs;
+                    double d = Math.Sqrt((cx - icx) * (cx - icx) + (cy - icy) * (cy - icy));
+                    dist[j * _mcols + i] = d; if (d > maxD) maxD = d;
+                }
+            double minD = maxD; for (int k = 0; k < n; k++) if (dist[k] < minD) minD = dist[k];
+            Random rnd = new Random(S.Width * 31 + S.Height);
+            for (int k = 0; k < n; k++)
+            {
+                double dn = (dist[k] - minD) / Math.Max(1.0, maxD - minD);
+                _mdel[k] = Math.Max(0, Math.Min(1 - MDur, 0.46 * (1 - dn) + 0.09 * rnd.NextDouble()));
+                _mhash[k] = rnd.Next(1000);
+            }
+            // batas tunda tetangga 3x3: untuk melewati sel yang belum/sudah selesai memudar
+            _mdmin = new double[n]; _mdmax = new double[n];
+            for (int j = 0; j < _mrows; j++)
+                for (int i = 0; i < _mcols; i++)
+                {
+                    double lo = 9, hi = -9;
+                    for (int jj = Math.Max(0, j - 1); jj <= Math.Min(_mrows - 1, j + 1); jj++)
+                        for (int ii = Math.Max(0, i - 1); ii <= Math.Min(_mcols - 1, i + 1); ii++)
+                        { double d = _mdel[jj * _mcols + ii]; if (d < lo) lo = d; if (d > hi) hi = d; }
+                    _mdmin[j * _mcols + i] = lo; _mdmax[j * _mcols + i] = hi;
+                }
+            // atlas karakter: alfa 0..255 per sel
+            int cs = _mcs;
+            _atlas = new byte[MChars.Length][];
+            using (Bitmap bm = new Bitmap(cs, cs, PixelFormat.Format32bppArgb))
+            using (Graphics g = Graphics.FromImage(bm))
+            using (Font f = new Font("Consolas", Math.Max(6f, cs * 0.78f), FontStyle.Bold, GraphicsUnit.Pixel))
+            using (StringFormat sf = new StringFormat())
+            {
+                sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                for (int c = 0; c < MChars.Length; c++)
+                {
+                    g.Clear(Color.Black);
+                    g.DrawString(MChars[c].ToString(), f, Brushes.White, new RectangleF(0, 0, cs, cs), sf);
+                    byte[] a = new byte[cs * cs];
+                    BitmapData bd = bm.LockBits(new Rectangle(0, 0, cs, cs), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                    unsafe
+                    {
+                        for (int y = 0; y < cs; y++)
+                        {
+                            byte* row = (byte*)bd.Scan0 + y * bd.Stride;
+                            for (int x = 0; x < cs; x++) a[y * cs + x] = row[x * 4 + 1];
+                        }
+                    }
+                    bm.UnlockBits(bd);
+                    _atlas[c] = a;
+                }
+            }
+        }
+
+        private void MatrixRows()
+        {
+            Rectangle S = _win;
+            for (int y = S.Top; y < S.Bottom; y++)
+            {
+                int sy = (int)Math.Min(_imgH - 1, Math.Max(0, (y + 0.5 - S.Top) / S.Height * _imgH));
+                Row(y, S.Left, S.Right, sy);
+            }
+        }
+
+        private unsafe void MatrixFx(double p)
+        {
+            if (_atlas == null) MatrixSetup();
+            Rectangle S = _win;
+            int W = _union.Width, H = _union.Height, cs = _mcs;
+            int ox = S.Left - _union.Left, oy = S.Top - _union.Top;
+            // 1) gambar jendela memudar halus: tunda tiap piksel = interpolasi bilinear tunda sel (tanpa tepi kotak)
+            double ics = 1.0 / cs;
+            for (int j = 0; j < _mrows; j++)
+                for (int i = 0; i < _mcols; i++)
+                {
+                    int ci = j * _mcols + i;
+                    double sHi = (p - _mdmin[ci]) / MDur, sLo = (p - _mdmax[ci]) / MDur;
+                    if (sHi <= 0) continue;
+                    int x0 = Math.Max(0, ox + i * cs), x1 = Math.Min(Math.Min(W, ox + S.Width), ox + (i + 1) * cs);
+                    int y0 = Math.Max(0, oy + j * cs), y1 = Math.Min(Math.Min(H, oy + S.Height), oy + (j + 1) * cs);
+                    if (x1 <= x0 || y1 <= y0) continue;
+                    bool gone = sLo >= 0.55;
+                    for (int y = y0; y < y1; y++)
+                    {
+                        uint* row = (uint*)((byte*)_bits + (long)y * _stride);
+                        if (gone) { for (int x = x0; x < x1; x++) row[x] = 0; continue; }
+                        double gy = (y - oy + 0.5) * ics - 0.5;
+                        int j0 = (int)Math.Floor(gy); double ty = gy - j0;
+                        if (j0 < 0) { j0 = 0; ty = 0; } if (j0 >= _mrows - 1) { j0 = Math.Max(0, _mrows - 1); ty = 0; }
+                        int j1 = Math.Min(_mrows - 1, j0 + 1);
+                        for (int x = x0; x < x1; x++)
+                        {
+                            double gx = (x - ox + 0.5) * ics - 0.5;
+                            int i0 = (int)Math.Floor(gx); double tx = gx - i0;
+                            if (i0 < 0) { i0 = 0; tx = 0; } if (i0 >= _mcols - 1) { i0 = Math.Max(0, _mcols - 1); tx = 0; }
+                            int i1 = Math.Min(_mcols - 1, i0 + 1);
+                            double d = (_mdel[j0 * _mcols + i0] * (1 - tx) + _mdel[j0 * _mcols + i1] * tx) * (1 - ty)
+                                     + (_mdel[j1 * _mcols + i0] * (1 - tx) + _mdel[j1 * _mcols + i1] * tx) * ty;
+                            double sp = (p - d) / MDur;
+                            if (sp <= 0) continue;
+                            double ia = 1 - Smooth(sp / 0.55);
+                            uint c = row[x], k = (uint)(ia * 256);
+                            row[x] = ((((c >> 24) * k) >> 8) << 24) | (((((c >> 16) & 0xFF) * k) >> 8) << 16) | (((((c >> 8) & 0xFF) * k) >> 8) << 8) | (((c & 0xFF) * k) >> 8);
+                        }
+                    }
+                }
+            // 2) karakter kode melayang ke ikon
+            double icx = _icon.Left + _icon.Width / 2.0, icy = _icon.Top + _icon.Height / 2.0;
+            int tick = (int)(p * 18);
+            int gx0 = int.MaxValue, gy0 = int.MaxValue, gx1 = -1, gy1 = -1;
+            for (int j = 0; j < _mrows; j++)
+                for (int i = 0; i < _mcols; i++)
+                {
+                    int idx = j * _mcols + i;
+                    double s = Clamp01((p - _mdel[idx]) / MDur);
+                    if (s <= 0 || s >= 1) continue;
+                    double g = Smooth(s / 0.22) * (1 - Smooth((s - 0.35) / 0.65));
+                    if (g < 0.02) continue;
+                    double cx = S.Left + (i + 0.5) * cs, cy = S.Top + (j + 0.5) * cs, q = s * s;
+                    double px = cx + (icx - cx) * 0.7 * q, py = cy + (icy - cy) * 0.7 * q + cs * 2.5 * s;
+                    int gx = (int)(px - cs / 2.0) - _union.Left, gy = (int)(py - cs / 2.0) - _union.Top;
+                    if (gx >= W || gy >= H || gx + cs <= 0 || gy + cs <= 0) continue;
+                    byte[] a = _atlas[(_mhash[idx] + tick + (_mhash[idx] & 7) * (tick / 3)) % _atlas.Length];
+                    double hc = Smooth(s / 0.5);                      // kepala terang -> hijau
+                    double cr = Lerp(215, 40, hc), cg = Lerp(255, 215, hc), cb = Lerp(228, 115, hc);
+                    int gi = (int)(g * 256);
+                    for (int y = 0; y < cs; y++)
+                    {
+                        int yy = gy + y; if (yy < 0 || yy >= H) continue;
+                        uint* row = (uint*)((byte*)_bits + (long)yy * _stride);
+                        for (int x = 0; x < cs; x++)
+                        {
+                            int m = a[y * cs + x]; if (m == 0) continue;
+                            int xx = gx + x; if (xx < 0 || xx >= W) continue;
+                            int al = (m * gi) >> 8; if (al <= 0) continue;
+                            uint c = row[xx]; int inv = 255 - al;
+                            uint A = (uint)(((int)(c >> 24) * inv) / 255 + al);
+                            uint Rr = (uint)(((int)((c >> 16) & 0xFF) * inv) / 255 + (int)(cr * al / 255));
+                            uint G = (uint)(((int)((c >> 8) & 0xFF) * inv) / 255 + (int)(cg * al / 255));
+                            uint B = (uint)(((int)(c & 0xFF) * inv) / 255 + (int)(cb * al / 255));
+                            if (A > 255) A = 255; if (Rr > A) Rr = A; if (G > A) G = A; if (B > A) B = A;
+                            row[xx] = (A << 24) | (Rr << 16) | (G << 8) | B;
+                        }
+                    }
+                    if (gx < gx0) gx0 = gx; if (gy < gy0) gy0 = gy; if (gx + cs > gx1) gx1 = gx + cs; if (gy + cs > gy1) gy1 = gy + cs;
+                }
+            if (gx1 >= 0) Grow(Math.Max(0, gx0), Math.Max(0, gy0), Math.Min(W, gx1), Math.Min(H, gy1));
+        }
+
         private void Draw(double t)
         {
             Clear();
@@ -1120,15 +1291,16 @@ namespace LiquidMac
                 p = Smoother(p) * 0.7 + p * 0.3;
                 // bayangan jendela (seperti bayangan DWM): penuh saat genie = jendela utuh, hilang di 25% awal.
                 // Tanpa ini bayangan asli Windows hilang/muncul seketika di awal minimize / akhir buka (tampak berkedip).
-                double sk = 1 - Smooth(p / 0.18);
+                double sk = _matrix ? 1 - Smooth(p / 0.45) : 1 - Smooth(p / 0.18);
                 if (sk > 0.01) DrawShadow(sk);
-                if (_jelly) DrawJelly(p); else if (_fold) DrawFold(p);
+                if (_jelly) DrawJelly(p); else if (_fold) DrawFold(p); else if (_matrix) MatrixRows();
+                _mp = p;
                 Rectangle S = _win, T = _icon;
                 double A = Smooth(p / 0.55);                       // corong terbentuk
                 double B = Smooth((p - 0.28) / 0.72);              // jendela meluncur masuk
                 double top = Lerp(S.Top, T.Top, B);
                 double bottom = Lerp(S.Bottom, T.Bottom, Smooth(p / 0.62));
-                if (!_jelly && !_fold && bottom - top >= 1)
+                if (!_jelly && !_fold && !_matrix && bottom - top >= 1)
                 {
                     double cs = Lerp(S.Bottom, S.Top - S.Height * 0.25, A);
                     double ce = Math.Max(cs + 1, T.Top);
@@ -1148,7 +1320,7 @@ namespace LiquidMac
                         Row(y, c - hw, c + hw, sy);
                     }
                 }
-                alpha = _jelly ? (p > 0.9 ? 1 - 0.95 * Smooth((p - 0.9) / 0.1) : 1)
+                alpha = _matrix ? 1 : _jelly ? (p > 0.9 ? 1 - 0.95 * Smooth((p - 0.9) / 0.1) : 1)
                       : _fold ? (p > 0.82 ? 1 - 0.95 * Smooth((p - 0.82) / 0.18) : 1)
                       : p > 0.72 ? 1 - 0.92 * Smooth((p - 0.72) / 0.28) : 1;
             }
@@ -1167,6 +1339,7 @@ namespace LiquidMac
             }
             FillAlpha();
             if (_fold) FoldShade();
+            if (_matrix && Genie) MatrixFx(_mp);
             if (Genie && t < 1) MotionBlur();   // frame akhir (yang ditahan) harus bersih tanpa jejak
             Present(alpha);
         }

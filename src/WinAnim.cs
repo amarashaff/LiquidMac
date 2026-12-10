@@ -1145,7 +1145,8 @@ namespace LiquidMac
             for (int k = 0; k < n; k++)
             {
                 double dn = (dist[k] - minD) / Math.Max(1.0, maxD - minD);
-                _mdel[k] = Math.Max(0, Math.Min(1 - MDur, 0.06 + 0.42 * dn + 0.07 * rnd.NextDouble()));   // buka dari Dock = kebalikan persis minimize
+                double uu = Math.Min(1.0, ((k % _mcols) + 0.5) * _mcs / (double)S.Width), side = Math.Abs(uu - 0.5) * 2;   // 1 = tepi kiri/kanan
+                _mdel[k] = Math.Max(0, Math.Min(1 - MDur, 0.06 + 0.42 * (1 - side) + 0.06 * rnd.NextDouble()));   // terurai dari samping ke tengah; buka = kebalikannya
                 _mhash[k] = rnd.Next(1000);
             }
             // batas tunda tetangga 3x3: untuk melewati sel yang belum/sudah selesai memudar
@@ -1324,8 +1325,8 @@ namespace LiquidMac
                         double q = Math.Pow(Math.Min(1.0, s / 0.84), 1.8);                 // tiba di ikon pada 84% umur partikel
                         double x0p = S.Left + Math.Min(S.Width, (i + r1) * cs), y0p = S.Top + Math.Min(S.Height, (j + r2) * cs);
                         double tx = _icon.Left + _icon.Width * (0.5 + (r4 - 0.5) * 0.36), ty = _icon.Top + _icon.Height * (0.5 + (r1 - 0.5) * 0.3);
-                        double ex = Smooth(q / 0.78);                         // mendatar lebih dulu: aliran menyempit di atas ikon
-                        double ey = Math.Pow(q, 1.5);                         // turun makin cepat, masuk ikon dari atas
+                        double ex = Smooth(q / 0.6);                          // bergeser dari samping ke tengah lebih dulu
+                        double ey = Math.Pow(Clamp01((q - 0.18) / 0.82), 1.6); // baru tersedot turun, makin cepat, masuk ikon dari atas
                         double px = Lerp(x0p, tx, ex), py = Lerp(y0p, ty, ey);
                         double sp = Math.Sin(Math.PI * q) * (1 - ex * 0.7);   // goyang kecil, hilang saat aliran memipih
                         px += sp * cs * 1.6 * (r4 - 0.5) * 2;

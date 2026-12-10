@@ -1296,72 +1296,87 @@ namespace LiquidMac
                 }
             }
             _gN = 0;
-            // 2) karakter kode melayang ke ikon
-            double icx = _icon.Left + _icon.Width / 2.0, icy = _icon.Top + _icon.Height / 2.0;
+            // 2) partikel kode & piksel tersedot ke ikon. Tiap sel melepas beberapa partikel (posisi, tunda, dan ukuran sedikit acak).
+            //    Lahir tepat di titik gambar yang memudar (warna = kecerahan gambar di situ), lalu ditarik ke ikon dengan
+            //    mekanisme genie (makin cepat, menyempit), menyebar lembut di tengah jalan, dan habis tepat di ikon.
+            const int Sub = 4;
             int tick = (int)(p * 18);
             int gx0 = int.MaxValue, gy0 = int.MaxValue, gx1 = -1, gy1 = -1;
             for (int j = 0; j < _mrows; j++)
                 for (int i = 0; i < _mcols; i++)
                 {
                     int idx = j * _mcols + i;
-                    double s = Clamp01((p - _mdel[idx]) / MDur);
-                    if (s <= 0 || s >= 1) continue;
-                    double g = Smooth(s / 0.2) * (1 - Smooth((s - 0.72) / 0.28));   // tetap tampak sampai hampir masuk ikon
-                    if (g < 0.02) continue;
-                    // tersedot: makin cepat mendekati ikon dan berakhir tepat di pusat ikon, lintasan sedikit melengkung
-                    double q = Math.Pow(s, 1.8);
-                    double pu = Math.Min(1.0, (i + 0.5) * cs / (double)S.Width), pv = Math.Min(1.0, (j + 0.5) * cs / (double)S.Height);
-                    double px, py;
-                    GenieMap(p + (1 - p) * q, pu, pv, out px, out py);
-                    if ((_mhash[idx] % 5) < 2 && _mcr != null)
+                    if (p <= _mdel[idx]) continue;
+                    for (int sub = 0; sub < Sub; sub++)
                     {
-                        // partikel piksel: kepingan kecil berwarna dari gambar aplikasi, mengecil saat tersedot
-                        double sz = cs * 0.55 * (1 - 0.6 * q);
-                        int qx0 = (int)Math.Round(px - sz / 2) - _union.Left, qy0 = (int)Math.Round(py - sz / 2) - _union.Top;
-                        int qs = Math.Max(1, (int)Math.Round(sz));
-                        int ga = (int)(g * 255);
-                        uint pr = (uint)(_mcr[idx] * ga / 255), pg = (uint)(_mcg[idx] * ga / 255), pb = (uint)(_mcb[idx] * ga / 255);
-                        int inv2 = 255 - ga;
-                        for (int y = Math.Max(0, qy0); y < Math.Min(H, qy0 + qs); y++)
+                        int h = unchecked(_mhash[idx] * 7919 + sub * 104729 + idx * 31);
+                        h = (h ^ (h >> 7) ^ (h << 3)) & 0x7FFFFFFF;
+                        double r1 = (h % 1000) / 1000.0, r2 = ((h / 1000) % 1000) / 1000.0, r3 = ((h >> 11) % 1000) / 1000.0, r4 = ((h >> 17) % 1000) / 1000.0;
+                        double de = Math.Min(0.7, _mdel[idx] + r3 * 0.06);
+                        double dur = Math.Min(MDur, 1 - de);                  // selalu habis tepat di akhir animasi
+                        double s = Clamp01((p - de) / dur);
+                        if (s <= 0 || s >= 1) continue;
+                        double g = Smooth(s / 0.22) * (1 - Smooth((s - 0.72) / 0.28));
+                        if (g < 0.02) continue;
+                        double q = Math.Pow(s, 1.8);
+                        double pu = Clamp01(((i + r1) * cs) / (double)S.Width), pv = Clamp01(((j + r2) * cs) / (double)S.Height);
+                        double px, py;
+                        GenieMap(p + (1 - p) * q, pu, pv, out px, out py);
+                        double sp = Math.Sin(Math.PI * q);                    // nol saat lahir & di ikon: tanpa lompatan
+                        px += sp * cs * 4.0 * (r4 - 0.5) * 2;
+                        py += sp * cs * 1.8 * (r1 - 0.5) * 2;
+                        int lum = _mcr != null ? _mcr[idx] : 200;
+                        lum = Math.Max(0, Math.Min(255, lum + (int)((r2 - 0.5) * 36)));
+                        bool glyph = sub == 0 && (_mhash[idx] % 5) >= 2;
+                        if (!glyph)
                         {
-                            uint* row = (uint*)((byte*)_bits + (long)y * _stride);
-                            for (int x = Math.Max(0, qx0); x < Math.Min(W, qx0 + qs); x++)
+                            double sz = cs * (sub == 0 ? 0.5 : 0.24 + 0.2 * r3) * (1 - 0.6 * q);
+                            int qs = Math.Max(1, (int)Math.Round(sz));
+                            int qx0 = (int)Math.Round(px - sz / 2) - _union.Left, qy0 = (int)Math.Round(py - sz / 2) - _union.Top;
+                            int ga = (int)(g * 255);
+                            uint pc = (uint)(lum * ga / 255);
+                            int inv2 = 255 - ga;
+                            for (int y = Math.Max(0, qy0); y < Math.Min(H, qy0 + qs); y++)
                             {
-                                uint c = row[x];
-                                uint A = (uint)(((int)(c >> 24) * inv2) / 255 + ga);
-                                uint Rr = (uint)(((int)((c >> 16) & 0xFF) * inv2) / 255) + pr, G2 = (uint)(((int)((c >> 8) & 0xFF) * inv2) / 255) + pg, B2 = (uint)(((int)(c & 0xFF) * inv2) / 255) + pb;
-                                if (A > 255) A = 255; if (Rr > A) Rr = A; if (G2 > A) G2 = A; if (B2 > A) B2 = A;
-                                row[x] = (A << 24) | (Rr << 16) | (G2 << 8) | B2;
+                                uint* row = (uint*)((byte*)_bits + (long)y * _stride);
+                                for (int x = Math.Max(0, qx0); x < Math.Min(W, qx0 + qs); x++)
+                                {
+                                    uint c = row[x];
+                                    uint A = (uint)(((int)(c >> 24) * inv2) / 255 + ga);
+                                    uint Rr = (uint)(((int)((c >> 16) & 0xFF) * inv2) / 255) + pc, G2 = (uint)(((int)((c >> 8) & 0xFF) * inv2) / 255) + pc, B2 = (uint)(((int)(c & 0xFF) * inv2) / 255) + pc;
+                                    if (A > 255) A = 255; if (Rr > A) Rr = A; if (G2 > A) G2 = A; if (B2 > A) B2 = A;
+                                    row[x] = (A << 24) | (Rr << 16) | (G2 << 8) | B2;
+                                }
+                            }
+                            if (qx0 < gx0) gx0 = qx0; if (qy0 < gy0) gy0 = qy0; if (qx0 + qs > gx1) gx1 = qx0 + qs; if (qy0 + qs > gy1) gy1 = qy0 + qs;
+                            continue;
+                        }
+                        int gx = (int)(px - cs / 2.0) - _union.Left, gy = (int)(py - cs / 2.0) - _union.Top;
+                        if (gx >= W || gy >= H || gx + cs <= 0 || gy + cs <= 0) continue;
+                        byte[] a = _atlas[(_mhash[idx] + tick + (_mhash[idx] & 7) * (tick / 3)) % _atlas.Length];
+                        double hc = Smooth(s / 0.5);                      // monokrom: mulai dari kecerahan gambar -> abu-abu terang
+                        double cr = Lerp(lum, 205, hc), cg = Lerp(lum, 208, hc), cb = Lerp(lum, 212, hc);
+                        int gi = (int)(g * 256);
+                        for (int y = 0; y < cs; y++)
+                        {
+                            int yy = gy + y; if (yy < 0 || yy >= H) continue;
+                            uint* row = (uint*)((byte*)_bits + (long)yy * _stride);
+                            for (int x = 0; x < cs; x++)
+                            {
+                                int m = a[y * cs + x]; if (m == 0) continue;
+                                int xx = gx + x; if (xx < 0 || xx >= W) continue;
+                                int al = (m * gi) >> 8; if (al <= 0) continue;
+                                uint c = row[xx]; int inv = 255 - al;
+                                uint A = (uint)(((int)(c >> 24) * inv) / 255 + al);
+                                uint Rr = (uint)(((int)((c >> 16) & 0xFF) * inv) / 255 + (int)(cr * al / 255));
+                                uint G = (uint)(((int)((c >> 8) & 0xFF) * inv) / 255 + (int)(cg * al / 255));
+                                uint B = (uint)(((int)(c & 0xFF) * inv) / 255 + (int)(cb * al / 255));
+                                if (A > 255) A = 255; if (Rr > A) Rr = A; if (G > A) G = A; if (B > A) B = A;
+                                row[xx] = (A << 24) | (Rr << 16) | (G << 8) | B;
                             }
                         }
-                        if (qx0 < gx0) gx0 = qx0; if (qy0 < gy0) gy0 = qy0; if (qx0 + qs > gx1) gx1 = qx0 + qs; if (qy0 + qs > gy1) gy1 = qy0 + qs;
-                        continue;
+                        if (gx < gx0) gx0 = gx; if (gy < gy0) gy0 = gy; if (gx + cs > gx1) gx1 = gx + cs; if (gy + cs > gy1) gy1 = gy + cs;
                     }
-                    int gx = (int)(px - cs / 2.0) - _union.Left, gy = (int)(py - cs / 2.0) - _union.Top;
-                    if (gx >= W || gy >= H || gx + cs <= 0 || gy + cs <= 0) continue;
-                    byte[] a = _atlas[(_mhash[idx] + tick + (_mhash[idx] & 7) * (tick / 3)) % _atlas.Length];
-                    double hc = Smooth(s / 0.5);                      // monokrom: kepala putih -> abu-abu terang
-                    double cr = Lerp(255, 178, hc), cg = Lerp(255, 182, hc), cb = Lerp(255, 188, hc);
-                    int gi = (int)(g * 256);
-                    for (int y = 0; y < cs; y++)
-                    {
-                        int yy = gy + y; if (yy < 0 || yy >= H) continue;
-                        uint* row = (uint*)((byte*)_bits + (long)yy * _stride);
-                        for (int x = 0; x < cs; x++)
-                        {
-                            int m = a[y * cs + x]; if (m == 0) continue;
-                            int xx = gx + x; if (xx < 0 || xx >= W) continue;
-                            int al = (m * gi) >> 8; if (al <= 0) continue;
-                            uint c = row[xx]; int inv = 255 - al;
-                            uint A = (uint)(((int)(c >> 24) * inv) / 255 + al);
-                            uint Rr = (uint)(((int)((c >> 16) & 0xFF) * inv) / 255 + (int)(cr * al / 255));
-                            uint G = (uint)(((int)((c >> 8) & 0xFF) * inv) / 255 + (int)(cg * al / 255));
-                            uint B = (uint)(((int)(c & 0xFF) * inv) / 255 + (int)(cb * al / 255));
-                            if (A > 255) A = 255; if (Rr > A) Rr = A; if (G > A) G = A; if (B > A) B = A;
-                            row[xx] = (A << 24) | (Rr << 16) | (G << 8) | B;
-                        }
-                    }
-                    if (gx < gx0) gx0 = gx; if (gy < gy0) gy0 = gy; if (gx + cs > gx1) gx1 = gx + cs; if (gy + cs > gy1) gy1 = gy + cs;
                 }
             if (gx1 >= 0) Grow(Math.Max(0, gx0), Math.Max(0, gy0), Math.Min(W, gx1), Math.Min(H, gy1));
         }

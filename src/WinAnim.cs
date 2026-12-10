@@ -26,6 +26,8 @@ namespace LiquidMac
         public static IntPtr DockHwnd;
         public static IntPtr[] KeepAbove = new IntPtr[0];   // notch & bilah atas tetap di atas jendela animasi
         public static string ForceStyle;   // untuk render promo
+        // Gaya "Tetes Kaca Cair" (setting MinimizeStyle = tetes); genie tetap bawaan.
+        public static bool DropStyle { get { return ForceStyle == "drop" || (ForceStyle == null && Settings.GetS("MinimizeStyle", "genie") == "tetes"); } }
         // "genie" (bawaan) atau "pocket" (Kantong Ajaib: kantong terbuka, jendela berputar masuk/keluar)
         // Kantong Ajaib dinonaktifkan (v1.7.9): selalu genie, kecuali render promo yang memaksa lewat ForceStyle.
         public static bool PocketStyle { get { return ForceStyle == "pocket"; } }   // jendela animasi ditaruh tepat di bawah Dock: tersedot ke BELAKANG ikon
@@ -253,6 +255,25 @@ namespace LiquidMac
             AnimForm a = new AnimForm(img, new Rectangle(200, 100, 800, 500), new Rectangle(560, 900, 48, 48), 480, AnimForm.Mode.Minimize, null);
             a.PromoRender(dir, "shadow", 20);
             using (Bitmap pi = PhotosIcon.Render(256)) pi.Save(System.IO.Path.Combine(dir, "photos-icon.png"));
+        }
+
+        // uji: LM_DROP=1, frame Tetes Kaca Cair minimize (dm_XXXX.png) dan buka (dr_XXXX.png)
+        public static void TestDrop(string dir)
+        {
+            ForceStyle = "drop";
+            try
+            {
+                Bitmap img = new Bitmap(800, 500, PixelFormat.Format32bppRgb);
+                using (Graphics g = Graphics.FromImage(img))
+                {
+                    using (LinearGradientBrush lg = new LinearGradientBrush(new Rectangle(0, 0, 800, 500), Color.FromArgb(240, 240, 245), Color.FromArgb(120, 150, 220), 0f)) g.FillRectangle(lg, 0, 0, 800, 500);
+                    g.FillRectangle(Brushes.DarkSlateGray, 0, 0, 800, 36);
+                    g.FillEllipse(Brushes.OrangeRed, 40, 120, 180, 180);
+                }
+                new AnimForm(new Bitmap(img), new Rectangle(200, 100, 800, 500), new Rectangle(560, 900, 48, 48), 480, AnimForm.Mode.Minimize, null).PromoRender(dir, "dm", 60);
+                new AnimForm(new Bitmap(img), new Rectangle(560, 900, 48, 48), new Rectangle(200, 100, 800, 500), 440, AnimForm.Mode.Restore, null).PromoRender(dir, "dr", 60);
+            }
+            finally { ForceStyle = null; }
         }
 
         public static void TestCapture(string dir)
@@ -514,6 +535,7 @@ namespace LiquidMac
 
         private bool Genie { get { return _mode != Mode.Zoom; } }
         private readonly bool _pocket;
+        private readonly bool _drop;
         private Bitmap _small, _gbmp;
         private Graphics _g;
         private string _promoDir, _promoPrefix;
@@ -565,6 +587,8 @@ namespace LiquidMac
             _pocket = Genie && WinAnim.PocketStyle;
             _union = Genie ? Rectangle.Union(_win, _icon) : scr;
             if (Genie && !_pocket) { Rectangle sw = _win; sw.Inflate(ShadowR, ShadowR); sw.Offset(0, ShadowDy); _union = Rectangle.Union(_union, sw); }
+            _drop = Genie && !_pocket && WinAnim.DropStyle;
+            if (_drop) { Rectangle ir = _icon; ir.Inflate(_icon.Width + Ui.P(10), _icon.Width + Ui.P(10)); _union = Rectangle.Union(_union, ir); }   // ruang riak
             _union.Inflate(2, 2);
             if (_pocket)
             {
@@ -983,6 +1007,149 @@ namespace LiquidMac
             g.Flush();
         }
 
+        // ---------- Tetes Kaca Cair ----------
+        // Jendela membulat menjadi tetesan kaca, jatuh ke ikon Dock sambil memanjang seperti tetes air,
+        // lalu memipih dan menghilang dengan riak lembut. Buka dari Dock = urutan terbalik.
+        private double _dCx, _dCy, _dRx, _dRy, _dGlass, _dOp, _ripR, _ripA, _rip2R, _rip2A;
+        private Rectangle _dBox;   // koordinat lokal kanvas
+
+        private void DrawDrop(double p)
+        {
+            Rectangle S = _win, T = _icon;
+            double icx = T.Left + T.Width / 2.0, icy = T.Top + T.Height / 2.0;
+            double scx = S.Left + S.Width / 2.0, scy = S.Top + S.Height / 2.0;
+            double R0 = Math.Max(T.Width * 0.42, Ui.P(14));
+            double p1x = Lerp(scx, icx, 0.12), p1y = Lerp(scy, icy, 0.10);
+            double cx, cy, rx, ry, top, bottom;
+            _dOp = 1;
+            if (p < 0.45)
+            {
+                // jendela membulat dan mengecil menjadi bola kaca
+                double m = Smooth(p / 0.45);
+                cx = Lerp(scx, p1x, m); cy = Lerp(scy, p1y, m);
+                double bw = Lerp(S.Width, 2 * R0, m), bh = Lerp(S.Height, 2 * R0, m);
+                double rc = Lerp(Ui.P(8), Math.Min(bw, bh) / 2, Math.Pow(m, 0.6));
+                rx = bw / 2; ry = bh / 2; top = cy - ry; bottom = cy + ry;
+                _dGlass = m;
+                int y0 = (int)Math.Floor(top), y1 = (int)Math.Ceiling(bottom);
+                for (int y = y0; y < y1; y++)
+                {
+                    double ym = y + 0.5;
+                    double d = Math.Min(ym - top, bottom - ym), hw = rx;
+                    if (d < rc) { double q = rc - d; hw = rx - rc + Math.Sqrt(Math.Max(0, rc * rc - q * q)); }
+                    int sy = (int)Math.Min(_imgH - 1, Math.Max(0, (ym - top) / (bottom - top) * _imgH));
+                    Row(y, cx - hw, cx + hw, sy);
+                }
+            }
+            else
+            {
+                double tail = 0;
+                if (p < 0.9)
+                {
+                    // jatuh (dipercepat seperti gravitasi), memanjang menjadi bentuk tetes
+                    double f = (p - 0.45) / 0.45;
+                    cx = Lerp(p1x, icx, Smooth(f)); cy = Lerp(p1y, icy, f * f);
+                    double rb = Lerp(R0, R0 * 0.8, f);
+                    rx = rb; ry = rb;
+                    tail = rb * 2.2 * Smooth(f / 0.35) * (1 - Smooth((f - 0.8) / 0.2));
+                }
+                else
+                {
+                    // mendarat: memipih lalu lenyap
+                    double g = (p - 0.9) / 0.1, rb = R0 * 0.8;
+                    cx = icx; cy = icy + rb * 0.35 * g;
+                    rx = rb * (1 + 0.7 * g); ry = rb * (1 - 0.55 * g);
+                    _dOp = 1 - Smooth(g);
+                }
+                _dGlass = 1;
+                top = cy - ry - tail; bottom = cy + ry;
+                double e = 0.5 + 1.0 * Smooth(tail / (1.5 * ry));
+                int y0 = (int)Math.Floor(top), y1 = (int)Math.Ceiling(bottom);
+                for (int y = y0; y < y1; y++)
+                {
+                    double ym = y + 0.5, hw;
+                    if (ym >= cy) { double v = (ym - cy) / ry; hw = rx * Math.Sqrt(Math.Max(0, 1 - v * v)); }
+                    else { double u = Clamp01((ym - top) / Math.Max(1.0, cy - top)); hw = rx * Math.Pow(Math.Sin(Math.PI / 2 * u), e); }
+                    int sy = (int)Math.Min(_imgH - 1, Math.Max(0, (ym - top) / Math.Max(1.0, bottom - top) * _imgH));
+                    Row(y, cx - hw, cx + hw, sy);
+                }
+            }
+            _dCx = cx; _dCy = cy; _dRx = Math.Max(1, rx); _dRy = Math.Max(1, ry);
+            _dBox = Rectangle.FromLTRB((int)Math.Floor(cx - rx) - 2 - _union.Left, (int)Math.Floor(top) - 2 - _union.Top, (int)Math.Ceiling(cx + rx) + 2 - _union.Left, (int)Math.Ceiling(bottom) + 2 - _union.Top);
+            // riak di ikon saat tetes mendarat
+            double rg = Clamp01((p - 0.86) / 0.14);
+            _ripA = rg > 0 ? 0.55 * (1 - rg) * Smooth(rg / 0.15) : 0;
+            _ripR = R0 * 0.8 + T.Width * 0.85 * Smooth(rg);
+            double rg2 = Clamp01((rg - 0.35) / 0.65);
+            _rip2A = rg2 > 0 ? 0.35 * (1 - rg2) * Smooth(rg2 / 0.2) : 0;
+            _rip2R = R0 * 0.6 + T.Width * 0.6 * Smooth(rg2);
+        }
+
+        // Kilau kaca: tepi lebih terang, sorot cahaya kiri atas, pantulan kecil kanan bawah, sedikit tembus.
+        private unsafe void DropShade()
+        {
+            Rectangle b = Rectangle.Intersect(_dBox, new Rectangle(0, 0, _union.Width, _union.Height));
+            double g = _dGlass, op = _dOp;
+            if (!b.IsEmpty && (g > 0.02 || op < 0.999))
+            {
+                double sA = Lerp(1, 0.9, g) * op;
+                for (int y = b.Top; y < b.Bottom; y++)
+                {
+                    uint* row = (uint*)((byte*)_bits + (long)y * _stride);
+                    double ny = (y + _union.Top + 0.5 - _dCy) / _dRy;
+                    for (int x = b.Left; x < b.Right; x++)
+                    {
+                        uint c = row[x];
+                        if (c == 0) continue;
+                        double nx = (x + _union.Left + 0.5 - _dCx) / _dRx;
+                        double d = Math.Sqrt(nx * nx + ny * ny);
+                        double k = g * (0.16 + 0.44 * Smooth((d - 0.55) / 0.45));
+                        double h = 0;
+                        double hx = nx + 0.38, hy = ny + 0.42, h2 = hx * hx + hy * hy;
+                        if (h2 < 0.3) h += 0.85 * Math.Exp(-h2 / 0.035);
+                        double lx = nx - 0.25, ly = ny - 0.55, l2 = lx * lx + ly * ly;
+                        if (l2 < 0.4) h += 0.30 * Math.Exp(-l2 / 0.05);
+                        h *= g;
+                        double A = c >> 24;
+                        double r = ((c >> 16) & 0xFF) * (1 - k) + A * k * (225 / 255.0) + A * h;
+                        double gg = ((c >> 8) & 0xFF) * (1 - k) + A * k * (240 / 255.0) + A * h;
+                        double bb = (c & 0xFF) * (1 - k) + A * k + A * h;
+                        r = Math.Min(A, r) * sA; gg = Math.Min(A, gg) * sA; bb = Math.Min(A, bb) * sA; A *= sA;
+                        row[x] = ((uint)A << 24) | ((uint)r << 16) | ((uint)gg << 8) | (uint)bb;
+                    }
+                }
+            }
+            Ripple(_ripR, _ripA); Ripple(_rip2R, _rip2A);
+        }
+
+        private unsafe void Ripple(double rr, double ra)
+        {
+            if (ra <= 0.01) return;
+            double icx = _icon.Left + _icon.Width / 2.0 - _union.Left, icy = _icon.Top + _icon.Height / 2.0 - _union.Top;
+            double w = Math.Max(1.5, Ui.P(2.2));
+            int pad = (int)(rr + 3 * w + 2);
+            Rectangle b = Rectangle.Intersect(new Rectangle((int)icx - pad, (int)icy - pad, 2 * pad, 2 * pad), new Rectangle(0, 0, _union.Width, _union.Height));
+            if (b.IsEmpty) return;
+            Grow(b.Left, b.Top, b.Right, b.Bottom);
+            for (int y = b.Top; y < b.Bottom; y++)
+            {
+                uint* row = (uint*)((byte*)_bits + (long)y * _stride);
+                double dy = y + 0.5 - icy;
+                for (int x = b.Left; x < b.Right; x++)
+                {
+                    double dx = x + 0.5 - icx, q = (Math.Sqrt(dx * dx + dy * dy) - rr) / w;
+                    if (q > 3 || q < -3) continue;
+                    double a = ra * Math.Exp(-q * q);
+                    if (a < 0.004) continue;
+                    uint c = row[x];
+                    double inv = 1 - a, add = 255 * a;
+                    uint A = (uint)Math.Min(255, (c >> 24) * inv + add), Rr = (uint)Math.Min(255, ((c >> 16) & 0xFF) * inv + add * 0.92);
+                    uint G = (uint)Math.Min(255, ((c >> 8) & 0xFF) * inv + add * 0.96), B = (uint)Math.Min(255, (c & 0xFF) * inv + add);
+                    row[x] = (A << 24) | (Math.Min(A, Rr) << 16) | (Math.Min(A, G) << 8) | Math.Min(A, B);
+                }
+            }
+        }
+
         private void Draw(double t)
         {
             Clear();
@@ -996,12 +1163,13 @@ namespace LiquidMac
                 // Tanpa ini bayangan asli Windows hilang/muncul seketika di awal minimize / akhir buka (tampak berkedip).
                 double sk = 1 - Smooth(p / 0.18);
                 if (sk > 0.01) DrawShadow(sk);
+                if (_drop) DrawDrop(p);
                 Rectangle S = _win, T = _icon;
                 double A = Smooth(p / 0.55);                       // corong terbentuk
                 double B = Smooth((p - 0.28) / 0.72);              // jendela meluncur masuk
                 double top = Lerp(S.Top, T.Top, B);
                 double bottom = Lerp(S.Bottom, T.Bottom, Smooth(p / 0.62));
-                if (bottom - top >= 1)
+                if (!_drop && bottom - top >= 1)
                 {
                     double cs = Lerp(S.Bottom, S.Top - S.Height * 0.25, A);
                     double ce = Math.Max(cs + 1, T.Top);
@@ -1021,7 +1189,7 @@ namespace LiquidMac
                         Row(y, c - hw, c + hw, sy);
                     }
                 }
-                alpha = p > 0.72 ? 1 - 0.92 * Smooth((p - 0.72) / 0.28) : 1;
+                alpha = _drop ? 1 : p > 0.72 ? 1 - 0.92 * Smooth((p - 0.72) / 0.28) : 1;
             }
             else
             {
@@ -1037,6 +1205,7 @@ namespace LiquidMac
                 }
             }
             FillAlpha();
+            if (_drop) DropShade();
             if (Genie && t < 1) MotionBlur();   // frame akhir (yang ditahan) harus bersih tanpa jejak
             Present(alpha);
         }

@@ -1113,11 +1113,13 @@ namespace LiquidMac
         // ---------- Kode Matriks ----------
         // Jendela terurai per sel: gambar memudar lembut, sel berubah jadi karakter kode hijau yang berganti-ganti,
         // lalu melayang ke ikon Dock sambil memudar. Sel terjauh dari Dock terurai lebih dulu.
-        private const double MDur = 0.5;
+        private const double MDur = 0.45;
         private double _mp;
         private const string MChars = "0123456789ABCDEFXZ$#@%&*+=<>/\\|:;{}[]?!~^";
         private int _mcs, _mcols, _mrows;
-        private double[] _mdel, _mdmin, _mdmax; private int[] _mhash;
+        private double[] _mdel, _mdmin, _mdmax, _rmin, _rmax; private int[] _mhash;
+        private int _gN;   // baris genie yang digambar frame ini (untuk pudar di ruang gambar sumber)
+        private int[] _gy = new int[8192]; private double[] _gl = new double[8192], _gr = new double[8192], _gv = new double[8192];
         private byte[] _mcr, _mcg, _mcb;   // warna rata-rata tiap sel (untuk partikel piksel gambar aplikasi)
         private byte[][] _atlas;
 
@@ -1142,10 +1144,18 @@ namespace LiquidMac
             for (int k = 0; k < n; k++)
             {
                 double dn = (dist[k] - minD) / Math.Max(1.0, maxD - minD);
-                _mdel[k] = Math.Max(0, Math.Min(1 - MDur, 0.42 * (1 - dn) + 0.08 * rnd.NextDouble()));
+                double vv = Math.Min(1.0, ((k / _mcols) + 0.5) * _mcs / (double)S.Height);
+                _mdel[k] = Math.Max(0, Math.Min(1 - MDur, 0.08 + 0.40 * (1 - vv) + 0.07 * rnd.NextDouble()));
                 _mhash[k] = rnd.Next(1000);
             }
             // batas tunda tetangga 3x3: untuk melewati sel yang belum/sudah selesai memudar
+            _rmin = new double[_mrows]; _rmax = new double[_mrows];
+            for (int j = 0; j < _mrows; j++)
+            {
+                double lo = 9, hi = -9;
+                for (int i = 0; i < _mcols; i++) { double d = _mdel[j * _mcols + i]; if (d < lo) lo = d; if (d > hi) hi = d; }
+                _rmin[j] = lo; _rmax[j] = hi;
+            }
             _mdmin = new double[n]; _mdmax = new double[n];
             for (int j = 0; j < _mrows; j++)
                 for (int i = 0; i < _mcols; i++)
@@ -1179,7 +1189,8 @@ namespace LiquidMac
                                     }
                                 if (cnt == 0) continue;
                                 int k = j * _mcols + i;
-                                _mcr[k] = (byte)(sr / cnt); _mcg[k] = (byte)(sg / cnt); _mcb[k] = (byte)(sb / cnt);
+                                int lum = (sr * 77 + sg * 150 + sb * 29) / (256 * cnt);   // monokrom
+                                _mcr[k] = (byte)lum; _mcg[k] = (byte)lum; _mcb[k] = (byte)lum;
                             }
                     }
                     src.UnlockBits(sd);
@@ -1216,6 +1227,25 @@ namespace LiquidMac
             }
         }
 
+        // Posisi layar titik sumber (u, v) jendela pada kemajuan genie p (rumus sama dengan baris genie di Draw).
+        private void GenieMap(double p, double u, double v, out double x, out double y)
+        {
+            Rectangle S = _win, T = _icon;
+            double A = Smooth(p / 0.55), B = Smooth((p - 0.28) / 0.72);
+            double top = Lerp(S.Top, T.Top, B), bottom = Lerp(S.Bottom, T.Bottom, Smooth(p / 0.62));
+            double span = Math.Max(1.0, bottom - top);
+            double cs = Lerp(S.Bottom, S.Top - S.Height * 0.25, A), ce = Math.Max(cs + 1, T.Top);
+            double taper = Math.Max(2, S.Height * 0.32 * A + T.Height * 0.6);
+            double ym = top + v * span;
+            double k = ym <= cs ? 0 : Smooth((ym - cs) / (ce - cs));
+            double l = Lerp(S.Left, T.Left, k), r = Lerp(S.Right, T.Right, k);
+            double c = (l + r) / 2, hw = (r - l) / 2;
+            hw *= 1 - 0.9 * Smooth((ym - T.Top) / Math.Max(1.0, T.Height));
+            double lead = Smooth((bottom - ym) / taper);
+            hw *= Lerp(1, 0.05 + 0.95 * Math.Sqrt(lead), Math.Min(1, A * 1.6));
+            x = c - hw + u * 2 * hw; y = ym;
+        }
+
         private void MatrixRows()
         {
             Rectangle S = _win;
@@ -1232,42 +1262,40 @@ namespace LiquidMac
             Rectangle S = _win;
             int W = _union.Width, H = _union.Height, cs = _mcs;
             int ox = S.Left - _union.Left, oy = S.Top - _union.Top;
-            // 1) gambar jendela memudar halus: tunda tiap piksel = interpolasi bilinear tunda sel (tanpa tepi kotak)
+            // 1) jendela genie memudar halus: tiap piksel tujuan dipetakan balik ke posisi sumber (u, v), tunda = bilinear tunda sel
             double ics = 1.0 / cs;
-            for (int j = 0; j < _mrows; j++)
-                for (int i = 0; i < _mcols; i++)
+            for (int n2 = 0; n2 < _gN; n2++)
+            {
+                int yy = _gy[n2];
+                if (yy < 0 || yy >= H) continue;
+                double l = _gl[n2], r = _gr[n2];
+                if (r - l < 0.5) continue;
+                double gyc = _gv[n2] * S.Height * ics - 0.5;
+                int j0 = (int)Math.Floor(gyc); double ty = gyc - j0;
+                if (j0 < 0) { j0 = 0; ty = 0; } if (j0 >= _mrows - 1) { j0 = Math.Max(0, _mrows - 1); ty = 0; }
+                int j1 = Math.Min(_mrows - 1, j0 + 1);
+                if (p <= Math.Min(_rmin[j0], _rmin[j1])) continue;
+                int x0 = Math.Max(0, (int)Math.Floor(l) - _union.Left), x1 = Math.Min(W, (int)Math.Ceiling(r) - _union.Left);
+                uint* row = (uint*)((byte*)_bits + (long)yy * _stride);
+                if ((p - Math.Max(_rmax[j0], _rmax[j1])) / MDur >= 0.55) { for (int x = x0; x < x1; x++) row[x] = 0; continue; }
+                double iwd = 1.0 / (r - l);
+                for (int x = x0; x < x1; x++)
                 {
-                    int ci = j * _mcols + i;
-                    double sHi = (p - _mdmin[ci]) / MDur, sLo = (p - _mdmax[ci]) / MDur;
-                    if (sHi <= 0) continue;
-                    int x0 = Math.Max(0, ox + i * cs), x1 = Math.Min(Math.Min(W, ox + S.Width), ox + (i + 1) * cs);
-                    int y0 = Math.Max(0, oy + j * cs), y1 = Math.Min(Math.Min(H, oy + S.Height), oy + (j + 1) * cs);
-                    if (x1 <= x0 || y1 <= y0) continue;
-                    bool gone = sLo >= 0.55;
-                    for (int y = y0; y < y1; y++)
-                    {
-                        uint* row = (uint*)((byte*)_bits + (long)y * _stride);
-                        if (gone) { for (int x = x0; x < x1; x++) row[x] = 0; continue; }
-                        double gy = (y - oy + 0.5) * ics - 0.5;
-                        int j0 = (int)Math.Floor(gy); double ty = gy - j0;
-                        if (j0 < 0) { j0 = 0; ty = 0; } if (j0 >= _mrows - 1) { j0 = Math.Max(0, _mrows - 1); ty = 0; }
-                        int j1 = Math.Min(_mrows - 1, j0 + 1);
-                        for (int x = x0; x < x1; x++)
-                        {
-                            double gx = (x - ox + 0.5) * ics - 0.5;
-                            int i0 = (int)Math.Floor(gx); double tx = gx - i0;
-                            if (i0 < 0) { i0 = 0; tx = 0; } if (i0 >= _mcols - 1) { i0 = Math.Max(0, _mcols - 1); tx = 0; }
-                            int i1 = Math.Min(_mcols - 1, i0 + 1);
-                            double d = (_mdel[j0 * _mcols + i0] * (1 - tx) + _mdel[j0 * _mcols + i1] * tx) * (1 - ty)
-                                     + (_mdel[j1 * _mcols + i0] * (1 - tx) + _mdel[j1 * _mcols + i1] * tx) * ty;
-                            double sp = (p - d) / MDur;
-                            if (sp <= 0) continue;
-                            double ia = 1 - Smooth(sp / 0.55);
-                            uint c = row[x], k = (uint)(ia * 256);
-                            row[x] = ((((c >> 24) * k) >> 8) << 24) | (((((c >> 16) & 0xFF) * k) >> 8) << 16) | (((((c >> 8) & 0xFF) * k) >> 8) << 8) | (((c & 0xFF) * k) >> 8);
-                        }
-                    }
+                    double u = Clamp01((x + _union.Left + 0.5 - l) * iwd);
+                    double gxc = u * S.Width * ics - 0.5;
+                    int i0 = (int)Math.Floor(gxc); double tx = gxc - i0;
+                    if (i0 < 0) { i0 = 0; tx = 0; } if (i0 >= _mcols - 1) { i0 = Math.Max(0, _mcols - 1); tx = 0; }
+                    int i1 = Math.Min(_mcols - 1, i0 + 1);
+                    double d = (_mdel[j0 * _mcols + i0] * (1 - tx) + _mdel[j0 * _mcols + i1] * tx) * (1 - ty)
+                             + (_mdel[j1 * _mcols + i0] * (1 - tx) + _mdel[j1 * _mcols + i1] * tx) * ty;
+                    double sp = (p - d) / MDur;
+                    if (sp <= 0) continue;
+                    double ia = 1 - Smooth(sp / 0.55);
+                    uint c = row[x], k = (uint)(ia * 256);
+                    row[x] = ((((c >> 24) * k) >> 8) << 24) | (((((c >> 16) & 0xFF) * k) >> 8) << 16) | (((((c >> 8) & 0xFF) * k) >> 8) << 8) | (((c & 0xFF) * k) >> 8);
                 }
+            }
+            _gN = 0;
             // 2) karakter kode melayang ke ikon
             double icx = _icon.Left + _icon.Width / 2.0, icy = _icon.Top + _icon.Height / 2.0;
             int tick = (int)(p * 18);
@@ -1281,9 +1309,10 @@ namespace LiquidMac
                     double g = Smooth(s / 0.2) * (1 - Smooth((s - 0.72) / 0.28));   // tetap tampak sampai hampir masuk ikon
                     if (g < 0.02) continue;
                     // tersedot: makin cepat mendekati ikon dan berakhir tepat di pusat ikon, lintasan sedikit melengkung
-                    double cx = S.Left + (i + 0.5) * cs, cy = S.Top + (j + 0.5) * cs, q = Math.Pow(s, 2.3);
-                    double sag = Math.Sin(Math.PI * q) * cs * 1.2 * (((_mhash[idx] >> 3) & 1) == 0 ? 1 : -1);
-                    double px = cx + (icx - cx) * q + sag, py = cy + (icy - cy) * q;
+                    double q = Math.Pow(s, 1.8);
+                    double pu = Math.Min(1.0, (i + 0.5) * cs / (double)S.Width), pv = Math.Min(1.0, (j + 0.5) * cs / (double)S.Height);
+                    double px, py;
+                    GenieMap(p + (1 - p) * q, pu, pv, out px, out py);
                     if ((_mhash[idx] % 5) < 2 && _mcr != null)
                     {
                         // partikel piksel: kepingan kecil berwarna dari gambar aplikasi, mengecil saat tersedot
@@ -1348,16 +1377,16 @@ namespace LiquidMac
                 p = Smoother(p) * 0.7 + p * 0.3;
                 // bayangan jendela (seperti bayangan DWM): penuh saat genie = jendela utuh, hilang di 25% awal.
                 // Tanpa ini bayangan asli Windows hilang/muncul seketika di awal minimize / akhir buka (tampak berkedip).
-                double sk = _matrix ? 1 - Smooth(p / 0.45) : 1 - Smooth(p / 0.18);
+                double sk = 1 - Smooth(p / 0.18);
                 if (sk > 0.01) DrawShadow(sk);
-                if (_jelly) DrawJelly(p); else if (_fold) DrawFold(p); else if (_matrix) MatrixRows();
+                if (_jelly) DrawJelly(p); else if (_fold) DrawFold(p);
                 _mp = p;
                 Rectangle S = _win, T = _icon;
                 double A = Smooth(p / 0.55);                       // corong terbentuk
                 double B = Smooth((p - 0.28) / 0.72);              // jendela meluncur masuk
                 double top = Lerp(S.Top, T.Top, B);
                 double bottom = Lerp(S.Bottom, T.Bottom, Smooth(p / 0.62));
-                if (!_jelly && !_fold && !_matrix && bottom - top >= 1)
+                if (!_jelly && !_fold && bottom - top >= 1)
                 {
                     double cs = Lerp(S.Bottom, S.Top - S.Height * 0.25, A);
                     double ce = Math.Max(cs + 1, T.Top);
@@ -1375,6 +1404,7 @@ namespace LiquidMac
                         hw *= Lerp(1, 0.05 + 0.95 * Math.Sqrt(lead), Math.Min(1, A * 1.6));               // ujung depan meruncing (bukan datar)
                         int sy = (int)Math.Min(_imgH - 1, Math.Max(0, (ym - top) / span * _imgH));
                         Row(y, c - hw, c + hw, sy);
+                        if (_matrix && _gN < _gy.Length) { _gy[_gN] = y - _union.Top; _gl[_gN] = c - hw; _gr[_gN] = c + hw; _gv[_gN] = (ym - top) / span; _gN++; }
                     }
                 }
                 alpha = _matrix ? 1 : _jelly ? (p > 0.9 ? 1 - 0.95 * Smooth((p - 0.9) / 0.1) : 1)

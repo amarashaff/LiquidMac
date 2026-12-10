@@ -560,7 +560,7 @@ namespace LiquidMac
             m["Hari Ini"] = "Today";
             m["Bayangan jendela gaya macOS"] = "macOS-style window shadows";
             m["Gaya animasi minimize"] = "Minimize animation style";
-            m["Genie: tersedot ke ikon Dock. Jeli: melompat ke ikon sambil bergoyang lalu memantul. Lipat Kertas: terlipat seperti akordeon lalu meluncur ke ikon. Kode Matriks: terurai menjadi karakter kode hijau yang memudar ke ikon."] = "Genie: sucked into the Dock icon. Jelly: hops to the icon with a wobble and a bounce. Paper Fold: folds like an accordion, then slides into the icon. Matrix Code: dissolves into green code characters that fade into the icon.";
+            m["Genie: tersedot ke ikon Dock. Jeli: melompat ke ikon sambil bergoyang lalu memantul. Lipat Kertas: terlipat seperti akordeon lalu meluncur ke ikon. Kode Matriks: terurai menjadi karakter kode dan piksel kecil yang tersedot ke ikon."] = "Genie: sucked into the Dock icon. Jelly: hops to the icon with a wobble and a bounce. Paper Fold: folds like an accordion, then slides into the icon. Matrix Code: dissolves into code characters and tiny pixels that are sucked into the icon.";
             m["Jeli"] = "Jelly";
             m["Lipat Kertas"] = "Paper Fold";
             m["Kode Matriks"] = "Matrix Code";

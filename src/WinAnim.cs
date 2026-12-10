@@ -1113,11 +1113,12 @@ namespace LiquidMac
         // ---------- Kode Matriks ----------
         // Jendela terurai per sel: gambar memudar lembut, sel berubah jadi karakter kode hijau yang berganti-ganti,
         // lalu melayang ke ikon Dock sambil memudar. Sel terjauh dari Dock terurai lebih dulu.
-        private const double MDur = 0.45;
+        private const double MDur = 0.5;
         private double _mp;
         private const string MChars = "0123456789ABCDEFXZ$#@%&*+=<>/\\|:;{}[]?!~^";
         private int _mcs, _mcols, _mrows;
         private double[] _mdel, _mdmin, _mdmax; private int[] _mhash;
+        private byte[] _mcr, _mcg, _mcb;   // warna rata-rata tiap sel (untuk partikel piksel gambar aplikasi)
         private byte[][] _atlas;
 
         private void MatrixSetup()
@@ -1141,7 +1142,7 @@ namespace LiquidMac
             for (int k = 0; k < n; k++)
             {
                 double dn = (dist[k] - minD) / Math.Max(1.0, maxD - minD);
-                _mdel[k] = Math.Max(0, Math.Min(1 - MDur, 0.46 * (1 - dn) + 0.09 * rnd.NextDouble()));
+                _mdel[k] = Math.Max(0, Math.Min(1 - MDur, 0.42 * (1 - dn) + 0.08 * rnd.NextDouble()));
                 _mhash[k] = rnd.Next(1000);
             }
             // batas tunda tetangga 3x3: untuk melewati sel yang belum/sudah selesai memudar
@@ -1155,6 +1156,36 @@ namespace LiquidMac
                         { double d = _mdel[jj * _mcols + ii]; if (d < lo) lo = d; if (d > hi) hi = d; }
                     _mdmin[j * _mcols + i] = lo; _mdmax[j * _mcols + i] = hi;
                 }
+            _mcr = new byte[n]; _mcg = new byte[n]; _mcb = new byte[n];
+            try
+            {
+                using (Bitmap src = new Bitmap(_img))
+                {
+                    int iw = src.Width, ih = src.Height;
+                    BitmapData sd = src.LockBits(new Rectangle(0, 0, iw, ih), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                    unsafe
+                    {
+                        for (int j = 0; j < _mrows; j++)
+                            for (int i = 0; i < _mcols; i++)
+                            {
+                                int sr = 0, sg = 0, sb = 0, cnt = 0;
+                                for (int v = 0; v < 3; v++)
+                                    for (int u = 0; u < 3; u++)
+                                    {
+                                        int x = (int)(((i + (u + 0.5) / 3.0) * _mcs) / S.Width * iw), y = (int)(((j + (v + 0.5) / 3.0) * _mcs) / S.Height * ih);
+                                        x = Math.Max(0, Math.Min(iw - 1, x)); y = Math.Max(0, Math.Min(ih - 1, y));   // sel tepi: ambil piksel terdekat di dalam gambar
+                                        byte* px = (byte*)sd.Scan0 + y * sd.Stride + x * 4;
+                                        sb += px[0]; sg += px[1]; sr += px[2]; cnt++;
+                                    }
+                                if (cnt == 0) continue;
+                                int k = j * _mcols + i;
+                                _mcr[k] = (byte)(sr / cnt); _mcg[k] = (byte)(sg / cnt); _mcb[k] = (byte)(sb / cnt);
+                            }
+                    }
+                    src.UnlockBits(sd);
+                }
+            }
+            catch (Exception ex) { Log.Write("matrix warna: " + ex.Message); }
             // atlas karakter: alfa 0..255 per sel
             int cs = _mcs;
             _atlas = new byte[MChars.Length][];
@@ -1247,15 +1278,41 @@ namespace LiquidMac
                     int idx = j * _mcols + i;
                     double s = Clamp01((p - _mdel[idx]) / MDur);
                     if (s <= 0 || s >= 1) continue;
-                    double g = Smooth(s / 0.22) * (1 - Smooth((s - 0.35) / 0.65));
+                    double g = Smooth(s / 0.2) * (1 - Smooth((s - 0.72) / 0.28));   // tetap tampak sampai hampir masuk ikon
                     if (g < 0.02) continue;
-                    double cx = S.Left + (i + 0.5) * cs, cy = S.Top + (j + 0.5) * cs, q = s * s;
-                    double px = cx + (icx - cx) * 0.7 * q, py = cy + (icy - cy) * 0.7 * q + cs * 2.5 * s;
+                    // tersedot: makin cepat mendekati ikon dan berakhir tepat di pusat ikon, lintasan sedikit melengkung
+                    double cx = S.Left + (i + 0.5) * cs, cy = S.Top + (j + 0.5) * cs, q = Math.Pow(s, 2.3);
+                    double sag = Math.Sin(Math.PI * q) * cs * 1.2 * (((_mhash[idx] >> 3) & 1) == 0 ? 1 : -1);
+                    double px = cx + (icx - cx) * q + sag, py = cy + (icy - cy) * q;
+                    if ((_mhash[idx] % 5) < 2 && _mcr != null)
+                    {
+                        // partikel piksel: kepingan kecil berwarna dari gambar aplikasi, mengecil saat tersedot
+                        double sz = cs * 0.55 * (1 - 0.6 * q);
+                        int qx0 = (int)Math.Round(px - sz / 2) - _union.Left, qy0 = (int)Math.Round(py - sz / 2) - _union.Top;
+                        int qs = Math.Max(1, (int)Math.Round(sz));
+                        int ga = (int)(g * 255);
+                        uint pr = (uint)(_mcr[idx] * ga / 255), pg = (uint)(_mcg[idx] * ga / 255), pb = (uint)(_mcb[idx] * ga / 255);
+                        int inv2 = 255 - ga;
+                        for (int y = Math.Max(0, qy0); y < Math.Min(H, qy0 + qs); y++)
+                        {
+                            uint* row = (uint*)((byte*)_bits + (long)y * _stride);
+                            for (int x = Math.Max(0, qx0); x < Math.Min(W, qx0 + qs); x++)
+                            {
+                                uint c = row[x];
+                                uint A = (uint)(((int)(c >> 24) * inv2) / 255 + ga);
+                                uint Rr = (uint)(((int)((c >> 16) & 0xFF) * inv2) / 255) + pr, G2 = (uint)(((int)((c >> 8) & 0xFF) * inv2) / 255) + pg, B2 = (uint)(((int)(c & 0xFF) * inv2) / 255) + pb;
+                                if (A > 255) A = 255; if (Rr > A) Rr = A; if (G2 > A) G2 = A; if (B2 > A) B2 = A;
+                                row[x] = (A << 24) | (Rr << 16) | (G2 << 8) | B2;
+                            }
+                        }
+                        if (qx0 < gx0) gx0 = qx0; if (qy0 < gy0) gy0 = qy0; if (qx0 + qs > gx1) gx1 = qx0 + qs; if (qy0 + qs > gy1) gy1 = qy0 + qs;
+                        continue;
+                    }
                     int gx = (int)(px - cs / 2.0) - _union.Left, gy = (int)(py - cs / 2.0) - _union.Top;
                     if (gx >= W || gy >= H || gx + cs <= 0 || gy + cs <= 0) continue;
                     byte[] a = _atlas[(_mhash[idx] + tick + (_mhash[idx] & 7) * (tick / 3)) % _atlas.Length];
-                    double hc = Smooth(s / 0.5);                      // kepala terang -> hijau
-                    double cr = Lerp(215, 40, hc), cg = Lerp(255, 215, hc), cb = Lerp(228, 115, hc);
+                    double hc = Smooth(s / 0.5);                      // monokrom: kepala putih -> abu-abu terang
+                    double cr = Lerp(255, 178, hc), cg = Lerp(255, 182, hc), cb = Lerp(255, 188, hc);
                     int gi = (int)(g * 256);
                     for (int y = 0; y < cs; y++)
                     {

@@ -1574,6 +1574,7 @@ namespace LiquidMac
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            PlusHandle();
             // Tidak dikecualikan dari tangkapan layar secara permanen: mode WDA membuat notch berkedip setiap kali
             // ada tangkapan layar (mis. traffic light mengambil sampel warna saat jendela aktif berganti).
         }
@@ -1709,6 +1710,7 @@ namespace LiquidMac
             };
             ShotWatch.Shot = delegate (string path, Bitmap thumb) { ShowShot(path, thumb, "shot"); };
             PrivacyWatch.Changed = OnPrivacy;
+            PlusInit();   // NotchPlus.cs: rak file, clipboard, salat, baterai, unduhan, agenda, earbuds
         }
 
         private List<string> Cards()
@@ -1720,6 +1722,7 @@ namespace LiquidMac
             c.Add("notif");
             c.Add("timer");
             if (Settings.Get("IslandWeather", true)) c.Add("weather");
+            PlusCard(c);
             return c;
         }
 
@@ -1751,6 +1754,7 @@ namespace LiquidMac
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == 0x020E) { Wheel((short)((m.WParam.ToInt64() >> 16) & 0xFFFF)); m.Result = IntPtr.Zero; return; }
+            if (m.Msg == 0x031D) ClipChanged();   // WM_CLIPBOARDUPDATE
             base.WndProc(ref m);
         }
 
@@ -1908,6 +1912,7 @@ namespace LiquidMac
             if (Media.Version != _mediaVer) { _mediaVer = Media.Version; _np = Media.Current; dirty = true; TrackPause(); }
             else if (_tick % 60 == 0) TrackPause();
             CheckHud();
+            dirty |= PlusFrame();
             if (_hud == "notif")
             {
                 _nScroll += Ui.Pf(1.1f); dirty = true;
@@ -1951,6 +1956,7 @@ namespace LiquidMac
             else if (Rec.Active) { tw = MediaColW; th = ColH; }
             else if (Hidden && !IslandTimer.Running && !PrivActive) { tw = Ui.P(56); th = 0; }   // tersembunyi: masuk ke tepi layar
             else if ((HasMedia && !Hidden) || IslandTimer.Running) { tw = MediaColW; th = ColH; }
+            else if (DlActive && !Hidden) { tw = MediaColW; th = ColH; }   // unduhan berjalan
             else if (Hidden) { tw = Ui.P(64); th = ColH; }
             else { tw = ColW; th = ColH; }
             if (!expand && _hud == null && PrivActive) tw += Ui.P(16);   // ruang untuk titik kamera/mic
@@ -1964,7 +1970,7 @@ namespace LiquidMac
             dirty |= anim;
 
             if (_tick % 60 == 0 || _tick == 1) { SampleStats(); if (expand) dirty = true; }
-            bool idle = !expand && _hud == null && !Rec.Active && !HasMedia && !IslandTimer.Running && !Hidden && !PrivActive && !anim;
+            bool idle = !expand && _hud == null && !Rec.Active && !HasMedia && !IslandTimer.Running && !Hidden && !PrivActive && !anim && !DlActive;
             if (_idleT >= 0)
             {
                 if (!idle) { _idleT = -1; _idleNext = _tick + 600; }
@@ -2049,6 +2055,7 @@ namespace LiquidMac
                 else if (_hud != null && h >= HudH - 3) DrawHud(x, w, h);
                 else if (Rec.Active && w > ColW * 0.9f) DrawRecCollapsed(x, w, h);
                 else if (((HasMedia && !Hidden) || IslandTimer.Running) && w > ColW + Ui.P(20)) DrawMediaCollapsed(x, w, h);
+                else if (DlActive && !Hidden && w > ColW + Ui.P(20)) DrawDlCollapsed(x, w, h);
                 else if (soft && _hud == null && h >= ColH - 4) DrawLens(flush ? x + w / 2f : x + w - _ri - Ui.Pf(16), h / 2f + 0.5f);
                 if (_ri > 0 && h >= ColH - 4) PrivDot(x, w, h);
                 return;
@@ -2102,7 +2109,7 @@ namespace LiquidMac
                 case "timer": DrawTimerCard(x, w, alpha); break;
                 case "weather": DrawWeatherCard(x, w, alpha); break;
                 case "rec": DrawRecCard(x, w, alpha); break;
-                default: DrawClockExpanded(x, w, alpha); break;
+                default: if (!DrawPlusCard(id, x, w, alpha)) DrawClockExpanded(x, w, alpha); break;
             }
             if (!interactive) { _btn.Clear(); foreach (KeyValuePair<string, RectangleF> kv in saved) _btn[kv.Key] = kv.Value; }
         }
@@ -2423,6 +2430,7 @@ namespace LiquidMac
 
         private void DrawHud(float x, float w, float h)
         {
+            if (DrawPlusHud(x, w, h)) return;
             using (SolidBrush white = new SolidBrush(Color.White))
             {
                 RectangleF ic = new RectangleF(x + Ui.Pf(12), 0, Ui.Pf(24), h);
@@ -2622,7 +2630,7 @@ namespace LiquidMac
                 case "timer": return new Color[] { Color.FromArgb(255, 150, 30), Color.FromArgb(230, 90, 40), Color.FromArgb(130, 70, 210) };
                 case "weather": return new Color[] { Color.FromArgb(40, 150, 235), Color.FromArgb(60, 200, 200), Color.FromArgb(100, 100, 230) };
                 case "notif": return new Color[] { Color.FromArgb(40, 175, 165), Color.FromArgb(60, 115, 235), Color.FromArgb(150, 85, 225) };
-                default: return new Color[] { Color.FromArgb(110, 70, 230), Color.FromArgb(40, 120, 240), Color.FromArgb(220, 70, 150) };
+                default: Color[] pa = PlusAura(_card); if (pa != null) return pa; return new Color[] { Color.FromArgb(110, 70, 230), Color.FromArgb(40, 120, 240), Color.FromArgb(220, 70, 150) };
             }
         }
         private static Color Mix(Color a, Color b, double k) { return Color.FromArgb((int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k)); }
@@ -2982,6 +2990,7 @@ namespace LiquidMac
                 string k = kv.Key;
                 _press = 1f; _pressId = k;
                 if (k == "vol") { _press = 0; _volDrag = true; SetVolFromX(e.X); return; }
+                if (PlusClick(k)) return;
                 if (k == "mclose") { DismissMedia(); return; }
                 if (k == "nx") { Notif cur = _nCur; if (cur != null && !IsRemind(cur) && cur.Id > 0) NotifDb.Dismiss(cur.Id); SoundKit.Feedback(); _hud = null; _hudLeft = 0; NextNotif(); Dirty = true; return; }
                 if (k == "nhud")
@@ -4459,6 +4468,7 @@ namespace LiquidMac
                     if (Environment.GetEnvironmentVariable("LM_TLTEST") != null) { try { _notch.TestTl(d, _dock); } catch (Exception ex) { Log.Write("tl test: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_NOTCHHOVER") != null) { try { _notch.TestHover(d); } catch (Exception ex) { Log.Write("notch hover: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_NOTCHX") != null) { try { _notch.SnapshotExtras(d); } catch (Exception ex) { Log.Write("notch snap: " + ex); } }
+                    if (Environment.GetEnvironmentVariable("LM_NOTCHPLUS") != null) { try { _notch.SnapshotPlus(d); } catch (Exception ex) { Log.Write("notch plus: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_NOTCHPETS") != null) { try { _notch.SnapshotPets(d); } catch (Exception ex) { Log.Write("notch pets: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_WIDGETS") != null) { try { _dock.SnapshotWidgets(d); } catch (Exception ex) { Log.Write("widget snap: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_SPOT") != null) { try { SpotlightForm.Snapshot(d, Environment.GetEnvironmentVariable("LM_SPOT")); } catch (Exception ex) { Log.Write("spot snap: " + ex); } }
@@ -5133,6 +5143,13 @@ namespace LiquidMac
             ToggleCard(L.T("Indikator kamera & mikrofon"), L.T("Island memberi tahu saat aplikasi mulai memakai kamera (hijau) atau mikrofon (oranye), lalu titik kecil tetap menyala selama dipakai."), "IslandPrivacy");
             ToggleCard(L.T("Island tidak ikut terekam"), L.T("Island tidak muncul di tangkapan layar, rekaman layar, dan berbagi layar (seperti notch MacBook)."), "IslandHideInCapture");
             ToggleCard(L.T("Latar gradasi bergerak"), L.T("Saat island dibuka, latar hitam diberi gradasi warna lembut yang bergerak perlahan (seperti Apple Music). Warnanya mengikuti kartu; untuk musik diambil dari sampul lagu."), "IslandAura");
+            ToggleCard(L.T("Rak File"), L.T("Seret file ke notch untuk disimpan sementara, lalu seret keluar ke folder, chat, atau email. Klik untuk membuka. Berkas asli tidak dipindahkan."), "NotchShelf");
+            ToggleCard(L.T("Riwayat Clipboard"), L.T("Kartu berisi teks, gambar, dan file yang terakhir disalin; klik untuk menyalin lagi. Hanya disimpan di memori, isi kata sandi dari pengelola sandi dilewati."), "NotchClip");
+            ToggleCard(L.T("Waktu Salat"), L.T("Kartu jadwal salat hari ini dan hitung mundur ke waktu berikutnya (metode Kemenag), lokasi dari alamat IP. Island memberi tanda lembut saat masuk waktu."), "NotchSalat");
+            ToggleCard(L.T("Animasi baterai"), L.T("Animasi isi daya saat charger dicolok, peringatan saat baterai tinggal 20% dan 10%, serta pemberitahuan saat baterai penuh."), "NotchBattery");
+            ToggleCard(L.T("Progres unduhan"), L.T("Saat Chrome, Edge, atau Firefox mengunduh ke folder Unduhan, notch menampilkan ukuran dan kecepatannya; setelah selesai klik untuk membuka foldernya."), "NotchDownloads");
+            ToggleCard(L.T("Kartu Agenda"), L.T("Jadwal terdekat dari kalender Outlook (saat Outlook terbuka) dan Pengingat LiquidMac. Island mengingatkan 10 menit sebelum rapat Outlook dimulai."), "NotchAgenda");
+            ToggleCard(L.T("Earbuds Bluetooth"), L.T("Animasi singkat dan level baterai saat earbuds atau headset Bluetooth tersambung."), "NotchBuds");
             ToggleCard(L.T("Animasi lucu saat standby"), L.T("Sesekali island yang diam menyusut, bergelombang, lalu memainkan animasi kecil sebelum kembali."), "IslandIdleAnim");
             {
                 string[] ik = { "acak", "air", "jantung", "tetes", "bebek", "lava", "kucing", "kelelawar", "hamster", "anjing", "ikan", "pinguin", "kelinci" };

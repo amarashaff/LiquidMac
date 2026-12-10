@@ -267,7 +267,7 @@ namespace LiquidMac
             using (Graphics g = Graphics.FromImage(img))
             using (LinearGradientBrush lg = new LinearGradientBrush(new Rectangle(0, 0, scr.Width, scr.Height), Color.FromArgb(240, 240, 245), Color.FromArgb(60, 90, 160), 30f))
             { g.FillRectangle(lg, 0, 0, scr.Width, scr.Height); for (int i = 0; i < 60; i++) g.DrawString("Lorem ipsum dolor sit amet " + i, System.Drawing.SystemFonts.DefaultFont, Brushes.Black, 20 + (i % 3) * 600, 20 + (i / 3) * 40); }
-            foreach (string st in new string[] { "genie", "matrix" })
+            foreach (string st in new string[] { "genie", "matrix", "matrix" })
             {
                 ForceStyle = st == "matrix" ? "matrix" : "genie";
                 Rectangle icon = new Rectangle(scr.Left + scr.Width / 2 - 24, scr.Bottom - 60, 48, 48);
@@ -275,7 +275,16 @@ namespace LiquidMac
                 a.PerfOnly = true;
                 double tot = 0, mx = 0;
                 a.PerfRun(40, delegate (int i, double ms) { tot += ms; if (ms > mx) mx = ms; sb.AppendLine(st + " f" + i + " total " + ms.ToString("0.0") + " fade " + AnimForm.PerfFade.ToString("0.0") + " part " + AnimForm.PerfPart.ToString("0.0")); });
-                sb.AppendLine(st + " RATA " + (tot / 41).ToString("0.0") + " ms, MAKS " + mx.ToString("0.0") + " ms, layar " + scr.Width + "x" + scr.Height);
+                sb.AppendLine(st + " RATA " + (tot / 41).ToString("0.0") + " ms, MAKS " + mx.ToString("0.0") + " ms, setup " + AnimForm.PerfSetup.ToString("0.0") + " ms [" + AnimForm.PerfSeg + "], layar " + scr.Width + "x" + scr.Height);
+            }
+            // pembanding kebenaran: jalur tampil (bersih hemat) vs jalur promo (bersih penuh), frame sama
+            {
+                ForceStyle = "matrix";
+                Rectangle icon = new Rectangle(scr.Left + scr.Width / 2 - 24, scr.Bottom - 60, 48, 48);
+                AnimForm d1 = new AnimForm(new Bitmap(img), scr, icon, 480, AnimForm.Mode.Minimize, null);
+                d1.PerfOnly = true; d1.PerfDump = dir;
+                d1.PerfRun(41, delegate (int i, double ms) { });
+                new AnimForm(new Bitmap(img), scr, icon, 480, AnimForm.Mode.Minimize, null).PromoRender(dir, "pr", 60);
             }
             ForceStyle = null;
             System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "matrix-perf.txt"), sb.ToString());
@@ -722,14 +731,21 @@ namespace LiquidMac
             th.Start();
         }
 
+        internal static double PerfSetup; internal static string PerfSeg = "";
+        internal string PerfDump;   // uji: simpan frame tertentu dari jalur tampil sungguhan (tanpa Clear penuh)
         internal void PerfRun(int n, Action<int, double> report)
         {
+            Stopwatch ss = Stopwatch.StartNew();
             Setup();
+            PerfSetup = ss.Elapsed.TotalMilliseconds;
             for (int i = 0; i <= n; i++)
             {
                 Stopwatch sw = Stopwatch.StartNew();
                 Draw(Math.Min(1.0, i / (double)n));
                 report(i, sw.Elapsed.TotalMilliseconds);
+                if (PerfDump != null && i % 5 == 0)
+                    using (Bitmap fb = new Bitmap(_union.Width, _union.Height, _stride, PixelFormat.Format32bppPArgb, _bits))
+                        fb.Save(System.IO.Path.Combine(PerfDump, "pd_" + i.ToString("0000") + ".png"), ImageFormat.Png);
             }
             Finish();
         }
@@ -749,12 +765,20 @@ namespace LiquidMac
         private void Setup()
         {
             if (Genie && !_pocket && _shadow == null) BuildShadow();
-            if (_matrix && _atlas == null) MatrixSetup();   // sebelum jam animasi berjalan   // sebelum jam animasi berjalan: frame pertama tidak tertahan
+            Stopwatch tsw = Stopwatch.StartNew(); PerfSeg = "";
+            if (_matrix && _winBuf == IntPtr.Zero) { try { MatrixBufferFromImage(); } catch (Exception ex) { Log.Write("matrix salin: " + ex.Message); } }
+            PerfSeg += " salin " + tsw.ElapsedMilliseconds; tsw.Restart();
+            if (_matrix && _atlas == null) MatrixSetup();   // sebelum jam animasi berjalan
+            PerfSeg += " msetup " + tsw.ElapsedMilliseconds; tsw.Restart();
             IntPtr scr = GetDC(IntPtr.Zero);
-            _srcDc = CreateCompatibleDC(scr);
-            _srcBmp = _img.GetHbitmap(Color.Black);
             _imgW = _img.Width; _imgH = _img.Height;   // setelah ini gambar asli tidak dipakai lagi (aman bila dibuang)
-            _srcOld = SelectObject(_srcDc, _srcBmp);
+            if (!(_matrix && _winBuf != IntPtr.Zero))   // Kode Matriks dengan buffer langsung tidak butuh bitmap GDI
+            {
+                _srcDc = CreateCompatibleDC(scr);
+                _srcBmp = _img.GetHbitmap(Color.Black);
+                _srcOld = SelectObject(_srcDc, _srcBmp);
+            }
+            PerfSeg += " hbitmap " + tsw.ElapsedMilliseconds; tsw.Restart();
             BITMAPINFOHEADER bi = new BITMAPINFOHEADER();
             bi.biSize = Marshal.SizeOf(typeof(BITMAPINFOHEADER)); bi.biWidth = _union.Width; bi.biHeight = -_union.Height;   // top-down
             bi.biPlanes = 1; bi.biBitCount = 32;
@@ -775,6 +799,7 @@ namespace LiquidMac
                 _small = new Bitmap(Math.Max(1, (int)(_imgW * sc)), Math.Max(1, (int)(_imgH * sc)), PixelFormat.Format32bppPArgb);
                 using (Graphics g = Graphics.FromImage(_small)) { g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.DrawImage(_img, 0, 0, _small.Width, _small.Height); }
             }
+            PerfSeg += " dib " + tsw.ElapsedMilliseconds; tsw.Restart();
             if (_matrix && _winBuf == IntPtr.Zero) { try { MatrixBuildBuffer(); } catch (Exception ex) { Log.Write("matrix buffer: " + ex.Message); } }
         }
 
@@ -1162,7 +1187,8 @@ namespace LiquidMac
         private IntPtr _winBuf;                        // gambar jendela premultiplied, disalin per baris tiap frame
         private byte[] _mcr, _mcg, _mcb;   // warna rata-rata tiap sel (untuk partikel piksel gambar aplikasi)
         private byte[][] _atlas;
-        private byte[][] _gdx, _gdy, _gal;   // per karakter x 4 fase setengah piksel: hanya piksel tidak kosong (cepat)
+        private byte[][] _gdx, _gdy, _gal;
+        private static int _cCs; private static byte[][] _cAtlas, _cGdx, _cGdy, _cGal;   // cache antar animasi   // per karakter x 4 fase setengah piksel: hanya piksel tidak kosong (cepat)
 
         private void MatrixSetup()
         {
@@ -1197,22 +1223,27 @@ namespace LiquidMac
                 for (int i = 0; i < _mcols; i++) { double d = _mdel[j * _mcols + i]; if (d < lo) lo = d; if (d > hi) hi = d; }
                 _rmin[j] = lo; _rmax[j] = hi;
             }
-            _mmw = Math.Max(1, (S.Width + 1) / 2); _mmh = Math.Max(1, (S.Height + 1) / 2);
+            _mmw = Math.Max(1, (S.Width + 3) / 4); _mmh = Math.Max(1, (S.Height + 3) / 4);
             _mmap = new byte[_mmw * _mmh];
             {
                 double ics0 = 1.0 / _mcs, rng = 255.0 / (1 - MDur);
+                int[] ci0 = new int[_mmw], ci1 = new int[_mmw]; double[] ctx = new double[_mmw];
+                for (int mx = 0; mx < _mmw; mx++)
+                {
+                    double gx = (mx * 4 + 2) * ics0 - 0.5;
+                    int i0 = (int)Math.Floor(gx); double tx = gx - i0;
+                    if (i0 < 0) { i0 = 0; tx = 0; } if (i0 >= _mcols - 1) { i0 = Math.Max(0, _mcols - 1); tx = 0; }
+                    ci0[mx] = i0; ci1[mx] = Math.Min(_mcols - 1, i0 + 1); ctx[mx] = tx;
+                }
                 for (int my = 0; my < _mmh; my++)
                 {
-                    double gy = (my * 2 + 1) * ics0 - 0.5;
+                    double gy = (my * 4 + 2) * ics0 - 0.5;
                     int j0 = (int)Math.Floor(gy); double ty = gy - j0;
                     if (j0 < 0) { j0 = 0; ty = 0; } if (j0 >= _mrows - 1) { j0 = Math.Max(0, _mrows - 1); ty = 0; }
                     int j1 = Math.Min(_mrows - 1, j0 + 1);
                     for (int mx = 0; mx < _mmw; mx++)
                     {
-                        double gx = (mx * 2 + 1) * ics0 - 0.5;
-                        int i0 = (int)Math.Floor(gx); double tx = gx - i0;
-                        if (i0 < 0) { i0 = 0; tx = 0; } if (i0 >= _mcols - 1) { i0 = Math.Max(0, _mcols - 1); tx = 0; }
-                        int i1 = Math.Min(_mcols - 1, i0 + 1);
+                        int i0 = ci0[mx], i1 = ci1[mx]; double tx = ctx[mx];
                         double d = (_mdel[j0 * _mcols + i0] * (1 - tx) + _mdel[j0 * _mcols + i1] * tx) * (1 - ty)
                                  + (_mdel[j1 * _mcols + i0] * (1 - tx) + _mdel[j1 * _mcols + i1] * tx) * ty;
                         _mmap[my * _mmw + mx] = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(d * rng)));
@@ -1229,39 +1260,66 @@ namespace LiquidMac
                         { double d = _mdel[jj * _mcols + ii]; if (d < lo) lo = d; if (d > hi) hi = d; }
                     _mdmin[j * _mcols + i] = lo; _mdmax[j * _mcols + i] = hi;
                 }
+            Stopwatch msw = Stopwatch.StartNew();
             _mcr = new byte[n]; _mcg = new byte[n]; _mcb = new byte[n];
             try
             {
-                using (Bitmap src = new Bitmap(_img))
+                if (_winBuf != IntPtr.Zero)
                 {
-                    int iw = src.Width, ih = src.Height;
-                    BitmapData sd = src.LockBits(new Rectangle(0, 0, iw, ih), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
                     unsafe
                     {
+                        uint* wb = (uint*)_winBuf;
                         for (int j = 0; j < _mrows; j++)
                             for (int i = 0; i < _mcols; i++)
                             {
-                                int sr = 0, sg = 0, sb = 0, cnt = 0;
+                                int sr = 0, sg = 0, sb = 0;
                                 for (int v = 0; v < 3; v++)
                                     for (int u = 0; u < 3; u++)
                                     {
-                                        int x = (int)(((i + (u + 0.5) / 3.0) * _mcs) / S.Width * iw), y = (int)(((j + (v + 0.5) / 3.0) * _mcs) / S.Height * ih);
-                                        x = Math.Max(0, Math.Min(iw - 1, x)); y = Math.Max(0, Math.Min(ih - 1, y));   // sel tepi: ambil piksel terdekat di dalam gambar
-                                        byte* px = (byte*)sd.Scan0 + y * sd.Stride + x * 4;
-                                        sb += px[0]; sg += px[1]; sr += px[2]; cnt++;
+                                        int x = Math.Min(S.Width - 1, (int)((i + (u + 0.5) / 3.0) * _mcs)), y = Math.Min(S.Height - 1, (int)((j + (v + 0.5) / 3.0) * _mcs));
+                                        uint c = wb[(long)y * S.Width + x];
+                                        sb += (int)(c & 0xFF); sg += (int)((c >> 8) & 0xFF); sr += (int)((c >> 16) & 0xFF);
                                     }
-                                if (cnt == 0) continue;
                                 int k = j * _mcols + i;
-                                int lum = (sr * 77 + sg * 150 + sb * 29) / (256 * cnt);   // monokrom
-                                _mcr[k] = (byte)lum; _mcg[k] = (byte)lum; _mcb[k] = (byte)lum;
+                                byte lum = (byte)((sr * 77 + sg * 150 + sb * 29) / (256 * 9));   // monokrom
+                                _mcr[k] = lum; _mcg[k] = lum; _mcb[k] = lum;
                             }
                     }
-                    src.UnlockBits(sd);
+                }
+                else
+                {
+                    using (Bitmap src = new Bitmap(_img))
+                    {
+                        int iw = src.Width, ih = src.Height;
+                        BitmapData sd = src.LockBits(new Rectangle(0, 0, iw, ih), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                        unsafe
+                        {
+                            for (int j = 0; j < _mrows; j++)
+                                for (int i = 0; i < _mcols; i++)
+                                {
+                                    int sr = 0, sg = 0, sb = 0, cnt = 0;
+                                    for (int v = 0; v < 3; v++)
+                                        for (int u = 0; u < 3; u++)
+                                        {
+                                            int x = (int)(((i + (u + 0.5) / 3.0) * _mcs) / S.Width * iw), y = (int)(((j + (v + 0.5) / 3.0) * _mcs) / S.Height * ih);
+                                            x = Math.Max(0, Math.Min(iw - 1, x)); y = Math.Max(0, Math.Min(ih - 1, y));
+                                            byte* px = (byte*)sd.Scan0 + y * sd.Stride + x * 4;
+                                            sb += px[0]; sg += px[1]; sr += px[2]; cnt++;
+                                        }
+                                    int k = j * _mcols + i;
+                                    int lum = (sr * 77 + sg * 150 + sb * 29) / (256 * cnt);
+                                    _mcr[k] = (byte)lum; _mcg[k] = (byte)lum; _mcb[k] = (byte)lum;
+                                }
+                        }
+                        src.UnlockBits(sd);
+                    }
                 }
             }
             catch (Exception ex) { Log.Write("matrix warna: " + ex.Message); }
+            PerfSeg += " warna " + msw.ElapsedMilliseconds; msw.Restart();
             // atlas karakter: alfa 0..255 per sel
             int cs = _mcs;
+            if (_cCs == cs && _cAtlas != null) { _atlas = _cAtlas; _gdx = _cGdx; _gdy = _cGdy; _gal = _cGal; return; }
             _atlas = new byte[MChars.Length][];
             using (Bitmap bm = new Bitmap(cs, cs, PixelFormat.Format32bppArgb))
             using (Graphics g = Graphics.FromImage(bm))
@@ -1288,6 +1346,7 @@ namespace LiquidMac
                     _atlas[c] = a;
                 }
             }
+            PerfSeg += " atlas " + msw.ElapsedMilliseconds; msw.Restart();
             int cs1 = cs + 1, nc = MChars.Length;
             _gdx = new byte[nc * 4][]; _gdy = new byte[nc * 4][]; _gal = new byte[nc * 4][];
             List<byte> lx = new List<byte>(), ly = new List<byte>(), la = new List<byte>();
@@ -1310,6 +1369,7 @@ namespace LiquidMac
                     _gdx[c * 4 + ph] = lx.ToArray(); _gdy[c * 4 + ph] = ly.ToArray(); _gal[c * 4 + ph] = la.ToArray();
                 }
             }
+            _cCs = cs; _cAtlas = _atlas; _cGdx = _gdx; _cGdy = _gdy; _cGal = _gal;
         }
 
         // Posisi layar titik sumber (u, v) jendela pada kemajuan genie p (rumus sama dengan baris genie di Draw).
@@ -1333,6 +1393,34 @@ namespace LiquidMac
 
         [DllImport("kernel32.dll", EntryPoint = "RtlMoveMemory")] private static extern void CopyMem(IntPtr dst, IntPtr src, UIntPtr n);
 
+        // Cepat: salin gambar tangkapan langsung ke buffer bila ukurannya sama dengan jendela (kasus biasa).
+        private unsafe bool MatrixBufferFromImage()
+        {
+            Rectangle S = _win;
+            if (_img == null || _img.Width != S.Width || _img.Height != S.Height || S.Width <= 0 || S.Height <= 0) return false;
+            PixelFormat pf = _img.PixelFormat;
+            bool pre = pf == PixelFormat.Format32bppPArgb, argb = pf == PixelFormat.Format32bppArgb;
+            if (!pre && !argb && pf != PixelFormat.Format32bppRgb) return false;
+            BitmapData bd = _img.LockBits(new Rectangle(0, 0, S.Width, S.Height), ImageLockMode.ReadOnly, pf);
+            try
+            {
+                _winBuf = Marshal.AllocHGlobal(S.Width * S.Height * 4);
+                for (int y = 0; y < S.Height; y++)
+                {
+                    uint* src = (uint*)((byte*)bd.Scan0 + (long)y * bd.Stride), dst = (uint*)_winBuf + (long)y * S.Width;
+                    if (!argb) { for (int x = 0; x < S.Width; x++) dst[x] = src[x] | 0xFF000000; continue; }   // di atas hitam, buram
+                    for (int x = 0; x < S.Width; x++)
+                    {
+                        uint c = src[x], a = c >> 24;
+                        if (a == 255) { dst[x] = c; continue; }
+                        dst[x] = 0xFF000000 | ((((c >> 16) & 0xFF) * a / 255) << 16) | ((((c >> 8) & 0xFF) * a / 255) << 8) | ((c & 0xFF) * a / 255);
+                    }
+                }
+            }
+            finally { _img.UnlockBits(bd); }
+            return true;
+        }
+
         // Gambar jendela sekali ke buffer (dipanggil di Setup setelah kanvas dibuat).
         private unsafe void MatrixBuildBuffer()
         {
@@ -1352,11 +1440,11 @@ namespace LiquidMac
             _box = Rectangle.Empty; _fullDirty = true;
         }
 
-        // Tiap frame: salin baris jendela dari buffer, hanya rentang sel yang belum habis terurai.
-        private void MatrixCopy(double p)
+        private int[] _cpL, _cpR;   // rentang sel jendela yang disalin frame ini, per baris sel (-1 = tidak ada)
+
+        private void MatrixSpans(double p)
         {
-            Rectangle S = _win;
-            int cs = _mcs, ox = S.Left - _union.Left, oy = S.Top - _union.Top;
+            if (_cpL == null || _cpL.Length != _mrows) { _cpL = new int[_mrows]; _cpR = new int[_mrows]; }
             for (int j = 0; j < _mrows; j++)
             {
                 int iL = -1, iR = -1;
@@ -1365,6 +1453,41 @@ namespace LiquidMac
                     if ((p - _mdmax[j * _mcols + i]) / MDur >= 0.55) continue;   // sel (dan tetangganya) sudah habis
                     if (iL < 0) iL = i; iR = i;
                 }
+                _cpL[j] = iL; _cpR[j] = iR;
+            }
+        }
+
+        // Bersihkan sisa frame lalu, kecuali bagian jendela yang akan langsung ditimpa salinan (hemat tulis memori).
+        private void MatrixClear()
+        {
+            if (_fullDirty || _promoDir != null || NoDirty || _cpL == null) { Clear(); return; }
+            Rectangle S = _win;
+            int cs = _mcs, ox = S.Left - _union.Left, oy = S.Top - _union.Top;
+            Rectangle c = Rectangle.Intersect(_box, new Rectangle(0, 0, _union.Width, _union.Height));
+            for (int y = c.Top; y < c.Bottom; y++)
+            {
+                int sL = int.MaxValue, sR = int.MinValue;
+                int j = (y - oy) / Math.Max(1, cs);
+                if (y >= oy && y < oy + S.Height && j >= 0 && j < _mrows && _cpL[j] >= 0)
+                { sL = Math.Max(c.Left, ox + _cpL[j] * cs); sR = Math.Min(c.Right, Math.Min(ox + S.Width, ox + (_cpR[j] + 1) * cs)); }
+                long rb = (long)_bits + (long)y * _stride;
+                if (sL >= sR) { memset((IntPtr)(rb + c.Left * 4), 0, (UIntPtr)(uint)(c.Width * 4)); continue; }
+                if (sL > c.Left) memset((IntPtr)(rb + c.Left * 4), 0, (UIntPtr)(uint)((sL - c.Left) * 4));
+                if (c.Right > sR) memset((IntPtr)(rb + sR * 4), 0, (UIntPtr)(uint)((c.Right - sR) * 4));
+            }
+            _prevBox = c;
+            _box = Rectangle.Empty;
+        }
+
+        // Tiap frame: salin baris jendela dari buffer, hanya rentang sel yang belum habis terurai.
+        private void MatrixCopy(double p)
+        {
+            Rectangle S = _win;
+            int cs = _mcs, ox = S.Left - _union.Left, oy = S.Top - _union.Top;
+            if (_cpL == null) MatrixSpans(p);
+            for (int j = 0; j < _mrows; j++)
+            {
+                int iL = _cpL[j], iR = _cpR[j];
                 if (iL < 0) continue;
                 int x0 = Math.Max(0, ox + iL * cs), x1 = Math.Min(Math.Min(_union.Width, ox + S.Width), ox + (iR + 1) * cs);
                 int y0 = Math.Max(0, oy + j * cs), y1 = Math.Min(Math.Min(_union.Height, oy + S.Height), oy + (j + 1) * cs);
@@ -1408,14 +1531,15 @@ namespace LiquidMac
                     int y0 = Math.Max(0, oy + j * cs), y1 = Math.Min(Math.Min(H, oy + S.Height), oy + (j + 1) * cs);
                     if (x1 <= x0 || y1 <= y0) continue;
                     bool gone = sLo >= 0.55;
+                    if (gone && _cpL != null && _winBuf != IntPtr.Zero && (_cpL[j] < 0 || i < _cpL[j] || i > _cpR[j])) continue;   // tidak disalin: sudah kosong
                     for (int y = y0; y < y1; y++)
                     {
                         uint* row = (uint*)((byte*)_bits + (long)y * _stride);
                         if (gone) { for (int x = x0; x < x1; x++) row[x] = 0; continue; }
-                        int mb = Math.Min(_mmh - 1, (y - oy) >> 1) * _mmw;
+                        int mb = Math.Min(_mmh - 1, (y - oy) >> 2) * _mmw;
                         for (int x = x0; x < x1; x++)
                         {
-                            int k = _mlut[_mmap[mb + Math.Min(_mmw - 1, (x - ox) >> 1)]];
+                            int k = _mlut[_mmap[mb + Math.Min(_mmw - 1, (x - ox) >> 2)]];
                             if (k >= 256) continue;
                             if (k <= 0) { row[x] = 0; continue; }
                             uint c = row[x], kk = (uint)k;
@@ -1519,7 +1643,13 @@ namespace LiquidMac
 
         private void Draw(double t)
         {
-            Clear();
+            if (_matrix && _winBuf != IntPtr.Zero && Genie)
+            {
+                double pm = _mode == Mode.Minimize ? t : 1 - t;
+                MatrixSpans(Smoother(pm) * 0.7 + pm * 0.3);
+                MatrixClear();
+            }
+            else Clear();
             double alpha = 1;
             if (_pocket) { DrawPocket(t); GdiFlush(); MotionBlur(); Present(1); return; }
             if (Genie)

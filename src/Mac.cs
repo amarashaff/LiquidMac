@@ -311,18 +311,9 @@ namespace LiquidMac
         }
 
         // Apakah titik ini benar-benar milik jendela target (tidak tertutup menu/jendela lain)?
-        private bool Owns(int x, int y)
-        {
-            int guard = 0;
-            for (IntPtr w = GetWindow(Target, 3 /* GW_HWNDPREV */); w != IntPtr.Zero && guard < 400; w = GetWindow(w, 3), guard++)
-            {
-                if (w == Handle || !Native.IsWindowVisible(w)) continue;
-                int cl; if (Native.DwmGetWindowAttribute(w, 14, out cl, 4) == 0 && cl != 0) continue;
-                Native.RECT r; if (!Native.GetWindowRect(w, out r)) continue;
-                if (x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom) return false;
-            }
-            return true;
-        }
+        // Jendela LiquidMac sendiri (notch 644x272 yang sebagian besar transparan, bilah, Dock, bayangan) dan jendela
+        // tembus-klik tidak dihitung menutupi: dulu warna latar tidak pernah diambil untuk jendela di tengah atas layar.
+        private bool Owns(int x, int y) { return !Covered(x, y); }
 
         protected override bool Topmost { get { return false; } }
         protected override bool RenderOnShow { get { return false; } }
@@ -383,8 +374,30 @@ namespace LiquidMac
 
         // Ukur tombol asli dari tangkapan layar: cari simbol "X" tombol close.
         // Pusat X -> tinggi baris judul (2 x jarak ke atas) dan lebar satu tombol (2 x jarak ke kanan).
+        // Tertutup jendela aplikasi lain? (jendela LiquidMac sendiri & jendela tembus-klik diabaikan)
+        internal static uint DiagPid;   // uji LM_TLDIAG: LiquidMac yang sedang berjalan juga dianggap "sendiri"
+        private static readonly uint TlPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+        private bool Covered(int x, int y)
+        {
+            int guard = 0;
+            for (IntPtr w = GetWindow(Target, 3 /* GW_HWNDPREV */); w != IntPtr.Zero && guard < 400; w = GetWindow(w, 3), guard++)
+            {
+                if (w == Handle || !Native.IsWindowVisible(w)) continue;
+                int cl; if (Native.DwmGetWindowAttribute(w, 14, out cl, 4) == 0 && cl != 0) continue;
+                uint pid; Native.GetWindowThreadProcessId(w, out pid); if (pid == TlPid || pid == DiagPid) continue;
+                if ((Native.GetWindowLong(w, Native.GWL_EXSTYLE) & 0x20 /* WS_EX_TRANSPARENT */) != 0) continue;
+                Native.RECT r; if (!Native.GetWindowRect(w, out r)) continue;
+                if (x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom) return true;
+            }
+            return false;
+        }
+
         private void MeasureCaption(Native.RECT btn)
         {
+            // Pojok tombol tertutup jendela lain: yang terukur nanti tombol jendela itu. Tunda, jangan hitung gagal.
+            if (Covered(_frame.Right - Ui.P(6), _frame.Top + Ui.P(4)) || Covered(_frame.Right - Ui.P(80), _frame.Top + Ui.P(4)) || Covered(_frame.Right - Ui.P(6), _frame.Top + Ui.P(26)))
+            { _measure = 30; return; }
+            bool grabbed = false;
             int dwmH = Math.Max(Ui.P(24), Math.Min(Ui.P(48), btn.Bottom - Math.Max(btn.Top, _frame.Top)));
             int dwmW = btn.Right - btn.Left;
             int W = Ui.P(90), H = Ui.P(72);
@@ -394,6 +407,7 @@ namespace LiquidMac
                 using (Bitmap shot = new Bitmap(W, H, PixelFormat.Format32bppArgb))
                 {
                     using (Graphics g = Graphics.FromImage(shot)) Grab(g, _frame.Right - W, _frame.Top, new Size(W, H));
+                    grabbed = true;
                     Color bg = shot.GetPixel(W - 3, Ui.P(8));
                     int x0 = W - Ui.P(42), x1 = W - 2, band = x1 - x0;
                     int top = -1, bottom = -1, minX = W, maxX = -1;
@@ -418,10 +432,12 @@ namespace LiquidMac
                 }
             }
             catch (Exception ex) { Log.Write("measure: " + ex.Message); }
+            if (!grabbed) { _measure = 120; return; }   // layar terkunci / tangkapan gagal: coba lagi nanti, ukuran lama tetap dipakai
             bool ok = capH >= Ui.P(20) && capH <= Ui.P(64) && oneW >= Ui.P(30) && oneW <= Ui.P(70);
             _measureFails = ok ? 0 : _measureFails + 1;
             _measuredOk = ok;
             if (!ok && _measureFails < 8) _measure = _measureFails < 3 ? 6 : 30;   // coba lagi sebentar lagi (mis. jendela belum selesai digambar)
+            else if (!ok && _custom) _measure = 300;   // tombol buatan aplikasi belum ketemu: terus coba pelan-pelan (tiap ~5 dtk), jangan menyerah
             _capH = capH >= Ui.P(20) && capH <= Ui.P(64) ? capH : dwmH;
             int w3 = oneW >= Ui.P(30) && oneW <= Ui.P(70) ? oneW * 3 : Math.Max(dwmW, Ui.P(138));
             _patchW = Math.Min(Ui.P(220), w3 + Ui.P(2));
@@ -589,6 +605,11 @@ namespace LiquidMac
             }
         }
 
+        // uji (LM_TLDIAG): ukur + render patch tanpa menampilkan jendela, untuk dibandingkan dengan caption asli
+        public string DiagInfo() { return "owned=" + Owns(_frame.Right - 8, _frame.Top + 4) + "/" + Owns(_frame.Right - _patchW + 6, _frame.Top + 4) + " custom=" + _custom + " ok=" + _measuredOk + " fails=" + _measureFails + " capH=" + _capH + " patchW=" + _patchW + " bg=" + _bg.R + "," + _bg.G + "," + _bg.B + " col=" + (_cols[0] != null || _cols[1] != null); }
+        public Bitmap DiagRender(bool active) { _active = active; Render(); return Bmp; }
+        public Rectangle DiagRect { get { return new Rectangle(Location, new Size(Bw, Bh)); } }
+
         // uji: pengukuran harus menunggu animasi selesai
         public string TestGate()
         {
@@ -683,6 +704,84 @@ namespace LiquidMac
 
     internal sealed class TrafficLights
     {
+        // Diagnosis (LM_TLDIAG): setiap jendela yang akan diberi traffic light -> gambar caption asli vs dengan patch.
+        private sealed class DiagWin : Form { protected override bool ShowWithoutActivation { get { return true; } } }
+        public static void Diag(string dir)
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            List<IntPtr> list = new List<IntPtr>();
+            DiagWin tw = null;
+            foreach (System.Diagnostics.Process lp in System.Diagnostics.Process.GetProcessesByName("LiquidMac")) TrafficLightForm.DiagPid = (uint)lp.Id;
+            if (Environment.GetEnvironmentVariable("LM_TLDIAG") == "win")
+            {
+                tw = new DiagWin(); tw.Text = "lm-tltest"; tw.TopMost = true; tw.StartPosition = FormStartPosition.Manual;
+                Rectangle wa = Screen.PrimaryScreen.WorkingArea; tw.Bounds = new Rectangle(wa.Left + wa.Width / 2 - 560, wa.Top + 40, 500, 280);   // tepi kanan di bawah area notch
+                tw.Show();
+                for (int i = 0; i < 40; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(25); }
+            }
+            Native.EnumWindows(delegate (IntPtr h, IntPtr l)
+            {
+                if (!Native.IsWindowVisible(h) || Native.IsIconic(h)) return true;
+                int ex = Native.GetWindowLong(h, Native.GWL_EXSTYLE);
+                if ((ex & Native.WS_EX_TOOLWINDOW) != 0) return true;
+                int st = Native.GetWindowLong(h, -16);
+                IntPtr owner = Native.GetWindow(h, Native.GW_OWNER);
+                if (owner != IntPtr.Zero && (Native.IsWindowVisible(owner) || (st & 0x00020000) == 0)) return true;
+                bool framed = (st & 0x00C00000) == 0x00C00000 || (st & 0x00080000) != 0;
+                bool resizable = (st & 0x00040000) != 0 && (st & 0x00030000) != 0;
+                if (!framed && !resizable) return true;
+                int cloaked;
+                if (Native.DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+                string cls = Native.ClassOf(h);
+                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Windows.UI.Core.CoreWindow") return true;
+                uint pid; Native.GetWindowThreadProcessId(h, out pid);
+                if (pid == (uint)System.Diagnostics.Process.GetCurrentProcess().Id && (tw == null || h != tw.Handle)) return true;
+                list.Add(h);
+                return true;
+            }, IntPtr.Zero);
+            int n = 0;
+            foreach (IntPtr h in list)
+            {
+                string cls = Native.ClassOf(h), proc = "?";
+                try { uint pid; Native.GetWindowThreadProcessId(h, out pid); proc = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { }
+                Native.RECT fr, br; bool custom;
+                bool geo = TrafficLightForm.Geometry(h, out fr, out br, out custom);
+                string line = (n) + " " + proc + " [" + cls + "] geo=" + geo + " custom=" + custom + " zoom=" + Native.IsZoomed(h) + " frame=" + fr.Left + "," + fr.Top + "," + fr.Right + "," + fr.Bottom + " btn=" + (br.Right - br.Left) + "x" + (br.Bottom - br.Top);
+                if (geo)
+                {
+                    try
+                    {
+                        TrafficLightForm f = new TrafficLightForm(h);
+                        f.Reposition();
+                        bool fg = Native.GetForegroundWindow() == h;
+                        Bitmap patch = f.DiagRender(fg);
+                        Rectangle pr = f.DiagRect;
+                        int W = 320, H = Math.Max(48, pr.Height + 16);
+                        using (Bitmap shot = new Bitmap(W, H, PixelFormat.Format32bppArgb))
+                        using (Bitmap outb = new Bitmap(W, H * 2 + 4, PixelFormat.Format32bppArgb))
+                        {
+                            using (Graphics g = Graphics.FromImage(shot)) g.CopyFromScreen(fr.Right - W, fr.Top, 0, 0, new Size(W, H));
+                            using (Graphics g = Graphics.FromImage(outb))
+                            {
+                                g.Clear(Color.Magenta);
+                                g.DrawImageUnscaled(shot, 0, 0);
+                                g.DrawImageUnscaled(shot, 0, H + 4);
+                                if (patch != null) g.DrawImage(patch, pr.Left - (fr.Right - W), H + 4 + pr.Top - fr.Top);
+                            }
+                            outb.Save(System.IO.Path.Combine(dir, "tldiag-" + n.ToString("00") + "-" + proc + ".png"), ImageFormat.Png);
+                        }
+                        line += " | " + f.DiagInfo() + " patch=" + pr.Left + "," + pr.Top + " " + pr.Width + "x" + pr.Height;
+                        f.Dispose();
+                    }
+                    catch (Exception e) { line += " ERR " + e.Message; }
+                }
+                sb.AppendLine(line);
+                n++;
+            }
+            System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "tldiag.txt"), sb.ToString());
+            if (tw != null) { tw.Close(); tw.Dispose(); }
+        }
+
         private readonly Dictionary<IntPtr, TrafficLightForm> _forms = new Dictionary<IntPtr, TrafficLightForm>();
         private readonly System.Windows.Forms.Timer _scan = new System.Windows.Forms.Timer();
         private static readonly uint MyPid = (uint)Process.GetCurrentProcess().Id;

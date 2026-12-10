@@ -271,8 +271,8 @@ namespace LiquidMac
                     g.FillRectangle(Brushes.DarkSlateGray, 0, 0, 800, 36);
                     g.FillEllipse(Brushes.OrangeRed, 40, 120, 180, 180);
                 }
-                new AnimForm(new Bitmap(img), new Rectangle(200, 100, 800, 500), new Rectangle(560, 900, 48, 48), 480, AnimForm.Mode.Minimize, null).PromoRender(dir, "twm", 25);
-                new AnimForm(new Bitmap(img), new Rectangle(560, 900, 48, 48), new Rectangle(200, 100, 800, 500), 440, AnimForm.Mode.Restore, null).PromoRender(dir, "twr", 25);
+                new AnimForm(new Bitmap(img), new Rectangle(200, 100, 800, 500), new Rectangle(560, 900, 48, 48), 480, AnimForm.Mode.Minimize, null).PromoRender(dir, "twm", 60);
+                new AnimForm(new Bitmap(img), new Rectangle(560, 900, 48, 48), new Rectangle(200, 100, 800, 500), 440, AnimForm.Mode.Restore, null).PromoRender(dir, "twr", 60);
             }
             finally { ForceTwist = false; }
         }
@@ -575,6 +575,101 @@ namespace LiquidMac
                 p[i] = a;
             }
             if (gx1 >= 0) Grow(gx0, gy0, gx1 + 1, gy1 + 1);
+        }
+
+        // Twist baru dimulai setelah jendela tersedot sebagian besar (tersisa bagian bawah di corong).
+        private static double TwistEnv(double p) { return Smooth((p - 0.50) / 0.22); }
+        private double _lastP = -1;      // p frame sebelumnya (untuk motion blur pusaran)
+        private ushort[] _acc;           // akumulator motion blur pusaran (premultiplied, per kanal)
+
+        // Motion blur pusaran: bentuk digambar BlurSub kali di sepanjang selang antar-frame lalu dirata-rata,
+        // sehingga liukan tampak halus (bukan salinan berundak). Hanya selama pusaran, hanya di area yang tergambar.
+        private unsafe void BlurRows(double p, double pPrev)
+        {
+            int W = _union.Width, H = _union.Height;
+            if (_acc == null) _acc = new ushort[W * H * 4];
+            Rectangle before = _box, all = Rectangle.Empty, full = new Rectangle(0, 0, W, H);
+            // jumlah sampel mengikuti jarak gerak tepi atas jendela antar-frame (~4 px per sampel)
+            double dTop = Math.Abs(_icon.Top - _win.Top) * Math.Abs(Smooth((p - 0.28) / 0.72) - Smooth((pPrev - 0.28) / 0.72));
+            int BlurSub = Math.Max(3, Math.Min(10, (int)(dTop / 4) + 2));
+            for (int i = 0; i < BlurSub; i++)
+            {
+                _box = Rectangle.Empty;
+                GenieRows(p + (pPrev - p) * i / BlurSub);
+                FillAlpha();
+                Rectangle bx = Rectangle.Intersect(_box, full);
+                if (bx.IsEmpty) continue;
+                for (int y = bx.Top; y < bx.Bottom; y++)
+                {
+                    uint* row = (uint*)((byte*)_bits + (long)y * _stride);
+                    int ai = (y * W + bx.Left) * 4;
+                    for (int x = bx.Left; x < bx.Right; x++, ai += 4)
+                    {
+                        uint c = row[x];
+                        if (c == 0) continue;
+                        _acc[ai] += (ushort)(c >> 24); _acc[ai + 1] += (ushort)((c >> 16) & 0xFF); _acc[ai + 2] += (ushort)((c >> 8) & 0xFF); _acc[ai + 3] += (ushort)(c & 0xFF);
+                        row[x] = 0;
+                    }
+                }
+                all = all.IsEmpty ? bx : Rectangle.Union(all, bx);
+            }
+            uint ns = (uint)BlurSub;
+            for (int y = all.Top; y < all.Bottom; y++)
+            {
+                uint* row = (uint*)((byte*)_bits + (long)y * _stride);
+                int ai = (y * W + all.Left) * 4;
+                for (int x = all.Left; x < all.Right; x++, ai += 4)
+                {
+                    uint A = _acc[ai];
+                    if (A == 0 && _acc[ai + 1] == 0 && _acc[ai + 2] == 0 && _acc[ai + 3] == 0) continue;
+                    row[x] = ((A / ns) << 24) | (((uint)_acc[ai + 1] / ns) << 16) | (((uint)_acc[ai + 2] / ns) << 8) | ((uint)_acc[ai + 3] / ns);
+                    _acc[ai] = 0; _acc[ai + 1] = 0; _acc[ai + 2] = 0; _acc[ai + 3] = 0;
+                }
+            }
+            _box = before;
+            if (!all.IsEmpty) Grow(all.Left, all.Top, all.Right, all.Bottom);
+        }
+
+        private void GenieRows(double p)
+        {
+            Rectangle S = _win, T = _icon;
+            double A = Smooth(p / 0.55);                       // corong terbentuk
+            double B = Smooth((p - 0.28) / 0.72);              // jendela meluncur masuk
+            double top = Lerp(S.Top, T.Top, B);
+            double bottom = Lerp(S.Bottom, T.Bottom, Smooth(p / 0.62));
+            if (bottom - top >= 1)
+            {
+                double cs = Lerp(S.Bottom, S.Top - S.Height * 0.25, A);
+                double ce = Math.Max(cs + 1, T.Top);
+                double taper = Math.Max(2, S.Height * 0.32 * A + T.Height * 0.6);   // panjang ujung yang meruncing
+                int y0 = (int)Math.Floor(top), y1 = (int)Math.Ceiling(bottom);
+                double span = bottom - top;
+                for (int y = y0; y < y1; y++)
+                {
+                    double ym = y + 0.5;
+                    double k = ym <= cs ? 0 : Smooth((ym - cs) / (ce - cs));
+                    double l = Lerp(S.Left, T.Left, k), r = Lerp(S.Right, T.Right, k);
+                    double c = (l + r) / 2, hw = (r - l) / 2;
+                    hw *= 1 - 0.9 * Smooth((ym - T.Top) / Math.Max(1.0, T.Height));                 // makin sempit di dalam ikon
+                    double lead = Smooth((bottom - ym) / taper);
+                    hw *= Lerp(1, 0.05 + 0.95 * Math.Sqrt(lead), Math.Min(1, A * 1.6));               // ujung depan meruncing (bukan datar)
+                    int sy = (int)Math.Min(_imgH - 1, Math.Max(0, (ym - top) / span * _imgH));
+                    if (_twist)
+                    {
+                        // pilinan: tiap baris berputar pada sumbu tegak (lebar = |cos|, sisi belakang dicerminkan),
+                        // makin kuat di dalam corong, dan pusat corong meliuk lalu kembali tepat ke ikon.
+                        double env = TwistEnv(p);
+                        double kk = Clamp01((ym - cs) / Math.Max(1.0, T.Top - cs));
+                        double th = env * kk * (Math.PI * 2.4 + Math.PI * 4.0 * p);
+                        double cv = Math.Cos(th);
+                        hw *= Lerp(1, 0.08 + 0.92 * Math.Abs(cv), env);
+                        double inIcon = 1 - Smooth((ym - T.Top) / Math.Max(1.0, T.Height));
+                        c += env * 4 * kk * (1 - kk) * inIcon * S.Width * 0.14 * Math.Sin(th * 0.55 + p * Math.PI * 3);
+                        Row(y, c - hw, c + hw, sy, cv < 0 && env > 0.05);
+                    }
+                    else Row(y, c - hw, c + hw, sy);
+                }
+            }
         }
 
         public AnimForm(Bitmap img, Rectangle from, Rectangle to, int ms, Mode mode, Action done)
@@ -1023,44 +1118,9 @@ namespace LiquidMac
                 // Tanpa ini bayangan asli Windows hilang/muncul seketika di awal minimize / akhir buka (tampak berkedip).
                 double sk = 1 - Smooth(p / 0.18);
                 if (sk > 0.01) DrawShadow(sk);
-                Rectangle S = _win, T = _icon;
-                double A = Smooth(p / 0.55);                       // corong terbentuk
-                double B = Smooth((p - 0.28) / 0.72);              // jendela meluncur masuk
-                double top = Lerp(S.Top, T.Top, B);
-                double bottom = Lerp(S.Bottom, T.Bottom, Smooth(p / 0.62));
-                if (bottom - top >= 1)
-                {
-                    double cs = Lerp(S.Bottom, S.Top - S.Height * 0.25, A);
-                    double ce = Math.Max(cs + 1, T.Top);
-                    double taper = Math.Max(2, S.Height * 0.32 * A + T.Height * 0.6);   // panjang ujung yang meruncing
-                    int y0 = (int)Math.Floor(top), y1 = (int)Math.Ceiling(bottom);
-                    double span = bottom - top;
-                    for (int y = y0; y < y1; y++)
-                    {
-                        double ym = y + 0.5;
-                        double k = ym <= cs ? 0 : Smooth((ym - cs) / (ce - cs));
-                        double l = Lerp(S.Left, T.Left, k), r = Lerp(S.Right, T.Right, k);
-                        double c = (l + r) / 2, hw = (r - l) / 2;
-                        hw *= 1 - 0.9 * Smooth((ym - T.Top) / Math.Max(1.0, T.Height));                 // makin sempit di dalam ikon
-                        double lead = Smooth((bottom - ym) / taper);
-                        hw *= Lerp(1, 0.05 + 0.95 * Math.Sqrt(lead), Math.Min(1, A * 1.6));               // ujung depan meruncing (bukan datar)
-                        int sy = (int)Math.Min(_imgH - 1, Math.Max(0, (ym - top) / span * _imgH));
-                        if (_twist)
-                        {
-                            // pilinan: tiap baris berputar pada sumbu tegak (lebar = |cos|, sisi belakang dicerminkan),
-                            // makin kuat di dalam corong, dan pusat corong meliuk lalu kembali tepat ke ikon.
-                            double env = Smooth(p / 0.30) * (1 - Smooth((p - 0.80) / 0.20));
-                            double kk = Clamp01((ym - cs) / Math.Max(1.0, T.Top - cs));
-                            double th = env * kk * (Math.PI * 2.4 + Math.PI * 4.0 * p);
-                            double cv = Math.Cos(th);
-                            hw *= Lerp(1, 0.08 + 0.92 * Math.Abs(cv), env);
-                            double inIcon = 1 - Smooth((ym - T.Top) / Math.Max(1.0, T.Height));
-                            c += env * 4 * kk * (1 - kk) * inIcon * S.Width * 0.14 * Math.Sin(th * 0.55 + p * Math.PI * 3);
-                            Row(y, c - hw, c + hw, sy, cv < 0 && env > 0.05);
-                        }
-                        else Row(y, c - hw, c + hw, sy);
-                    }
-                }
+                if (_twist && sk <= 0.01 && t < 1 && _lastP >= 0 && Math.Abs(p - _lastP) > 1e-4 && (TwistEnv(p) > 0.02 || TwistEnv(_lastP) > 0.02)) BlurRows(p, _lastP);
+                else GenieRows(p);
+                _lastP = p;
                 alpha = p > 0.72 ? 1 - 0.92 * Smooth((p - 0.72) / 0.28) : 1;
             }
             else

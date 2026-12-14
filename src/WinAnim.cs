@@ -302,11 +302,21 @@ namespace LiquidMac
                     g.FillEllipse(Brushes.OrangeRed, 40, 120, 180, 180);
                 }
                 string[] st = { "jeli", "lipat", "matrix" }, pf = { "j", "f", "m" };
+                Rectangle wr = new Rectangle(200, 100, 800, 500), ir = new Rectangle(560, 900, 48, 48);
+                // promo: LM_MINIMG=<png jendela>|wx,wy|ix,iy,iw,ih (jendela & ikon sama dengan aset genie promo)
+                string mi = Environment.GetEnvironmentVariable("LM_MINIMG");
+                if (!string.IsNullOrEmpty(mi))
+                {
+                    string[] q = mi.Split('|'); img.Dispose(); img = new Bitmap(q[0]);
+                    string[] w = q[1].Split(','), c = q[2].Split(',');
+                    wr = new Rectangle(int.Parse(w[0]), int.Parse(w[1]), img.Width, img.Height);
+                    ir = new Rectangle(int.Parse(c[0]), int.Parse(c[1]), int.Parse(c[2]), int.Parse(c[3]));
+                }
                 for (int i = 0; i < 3; i++)
                 {
                     ForceStyle = st[i];
-                    new AnimForm(new Bitmap(img), new Rectangle(200, 100, 800, 500), new Rectangle(560, 900, 48, 48), 480, AnimForm.Mode.Minimize, null).PromoRender(dir, pf[i] + "m", 60);
-                    new AnimForm(new Bitmap(img), new Rectangle(560, 900, 48, 48), new Rectangle(200, 100, 800, 500), 440, AnimForm.Mode.Restore, null).PromoRender(dir, pf[i] + "r", 60);
+                    new AnimForm(new Bitmap(img), wr, ir, 480, AnimForm.Mode.Minimize, null).PromoRender(dir, pf[i] + "m", 60);
+                    new AnimForm(new Bitmap(img), ir, wr, 440, AnimForm.Mode.Restore, null).PromoRender(dir, pf[i] + "r", 60);
                 }
             }
             finally { ForceStyle = null; }

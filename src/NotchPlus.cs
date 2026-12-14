@@ -1192,7 +1192,10 @@ namespace LiquidMac
         {
             string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
             _shelf.Clear();
-            foreach (string f in new string[] { Path.Combine(win, "notepad.exe"), Path.Combine(win, "Web\\Wallpaper\\Windows\\img0.jpg"), Path.Combine(win, "Fonts"), Path.Combine(win, "win.ini") })
+            string[] sf = { Path.Combine(win, "notepad.exe"), Path.Combine(win, "Web\\Wallpaper\\Windows\\img0.jpg"), Path.Combine(win, "Fonts"), Path.Combine(win, "win.ini") };
+            string se = Environment.GetEnvironmentVariable("LM_SHELF");   // promo: isi rak sendiri, path|path
+            if (!string.IsNullOrEmpty(se)) sf = se.Split('|');
+            foreach (string f in sf)
                 if (File.Exists(f) || Directory.Exists(f)) _shelf.Add(f);
             _clips.Clear();
             string[] tx = { "Rapat tim besok jam 10 di ruang 3", "https://github.com/amarashaff/LiquidMac", "Terima kasih banyak ya, nanti saya kabari lagi", "0812-3456-7890" };

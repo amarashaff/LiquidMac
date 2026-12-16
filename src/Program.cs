@@ -4113,6 +4113,9 @@ namespace LiquidMac
     // ============================================================
     internal static class Wallpaper
     {
+        // Wallpaper foto tenang (assets/wallpapers, resource "wall.<nama>.jpg")
+        public static readonly string[] Photos = new string[] { "hutan", "lumut", "danau", "gurun" };
+
         public static void Apply() { Apply(null); }
 
         public static void Apply(string variant)
@@ -4127,6 +4130,14 @@ namespace LiquidMac
                 }
                 Directory.CreateDirectory(Log.Dir);
                 string path = Path.Combine(Log.Dir, variant == "samudra" ? "wallpaper-samudra.png" : "wallpaper.png");
+                if (variant != null && Array.IndexOf(Photos, variant) >= 0)
+                {
+                    // foto ditanam di exe; disalin dulu ke folder data agar Windows bisa memakainya
+                    path = Path.Combine(Log.Dir, "wallpaper-" + variant + ".jpg");
+                    if (!Res.Extract("wall." + variant + ".jpg", path)) { Log.Write("wallpaper: foto tidak ada " + variant); return; }
+                    Native.SystemParametersInfo(Native.SPI_SETDESKWALLPAPER, 0, path, Native.SPIF_UPDATEINIFILE | Native.SPIF_SENDCHANGE);
+                    return;
+                }
                 Rectangle s = Screen.PrimaryScreen.Bounds;
                 if (variant == "samudra") GenerateSamudra(path, Math.Max(1920, s.Width), Math.Max(1080, s.Height));
                 else Generate(path, Math.Max(1920, s.Width), Math.Max(1080, s.Height));
@@ -4475,7 +4486,7 @@ namespace LiquidMac
                     if (Environment.GetEnvironmentVariable("LM_STICKY") != null) { try { StickyNoteForm.SnapshotTest(d); } catch (Exception ex) { Log.Write("sticky snap: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_CARDS") != null) { try { CardWidgets.SnapshotAll(d); _notch.SnapshotSkins(d); } catch (Exception ex) { Log.Write("cards snap: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_DOCKX") != null) { try { _dock.SnapshotStyles(d); } catch (Exception ex) { Log.Write("dock snap: " + ex); } }
-                    if (Environment.GetEnvironmentVariable("LM_WALLX") != null) { try { Wallpaper.GenerateSamudra(Path.Combine(d, "wallpaper-samudra.png"), 1920, 1080); } catch (Exception ex) { Log.Write("wall snap: " + ex); } }
+                    if (Environment.GetEnvironmentVariable("LM_WALLX") != null) { try { Wallpaper.GenerateSamudra(Path.Combine(d, "wallpaper-samudra.png"), 1920, 1080); foreach (string wn in Wallpaper.Photos) Log.Write("wall foto " + wn + ": " + Res.Extract("wall." + wn + ".jpg", Path.Combine(d, "wallpaper-" + wn + ".jpg"))); } catch (Exception ex) { Log.Write("wall snap: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_NCCAL") != null) { try { foreach (string o in Environment.GetEnvironmentVariable("LM_NCCAL").Split('|')) new NotificationCenterForm().SnapshotCalendar(int.Parse(o), Path.Combine(d, "nccal" + o + ".png")); } catch (Exception ex) { Log.Write("nccal: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_TLDIAG") != null) { try { TrafficLights.Diag(d); } catch (Exception ex) { Log.Write("tldiag: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_TL") != null) { try { new TrafficLightForm(IntPtr.Zero).TestSprites(Path.Combine(d, "tl.png")); } catch (Exception ex) { Log.Write("tltest: " + ex); } }
@@ -4489,7 +4500,7 @@ namespace LiquidMac
                     using (Bitmap b = new Bitmap(sf.Width, sf.Height)) { sf.DrawToBitmap(b, new Rectangle(0, 0, sf.Width, sf.Height)); b.Save(Path.Combine(d, "settings2.png")); }
                     // uji cari & kategori: settings-find.png (kata "dock"), settings-cat.png (kategori ke-6)
                     sf.TestFilter("dock", -1); using (Bitmap b = new Bitmap(sf.Width, sf.Height)) { sf.DrawToBitmap(b, new Rectangle(0, 0, sf.Width, sf.Height)); b.Save(Path.Combine(d, "settings-find.png")); }
-                    sf.TestFilter("", 5); using (Bitmap b = new Bitmap(sf.Width, sf.Height)) { sf.DrawToBitmap(b, new Rectangle(0, 0, sf.Width, sf.Height)); b.Save(Path.Combine(d, "settings-cat.png")); }
+                    int sc; if (!int.TryParse(Environment.GetEnvironmentVariable("LM_SETCAT"), out sc)) sc = 5; sf.TestFilter("", sc); using (Bitmap b = new Bitmap(sf.Width, sf.Height)) { sf.DrawToBitmap(b, new Rectangle(0, 0, sf.Width, sf.Height)); b.Save(Path.Combine(d, "settings-cat.png")); }
                     ExitApp();
                 };
                 st.Start();
@@ -5289,6 +5300,14 @@ namespace LiquidMac
                 new EventHandler[] {
                     delegate { Wallpaper.Apply("samudra"); },
                     delegate { if (Wallpaper.CanRestore) Wallpaper.Restore(); else MessageBox.Show(this, L.T("Belum ada wallpaper lama yang tersimpan."), "LiquidMac"); } });
+            ButtonCard(L.T("Wallpaper alam tenang"), L.T("Foto tenang: hutan pinus berkabut, hutan berlumut, danau pagi, dan gurun minimalis (dibuat dengan AI). Wallpaper lama disimpan dan bisa dikembalikan."),
+                new string[] { L.T("Hutan berkabut"), L.T("Hutan lumut"), L.T("Danau pagi"), L.T("Gurun"), L.T("Kembalikan") },
+                new EventHandler[] {
+                    delegate { Wallpaper.Apply("hutan"); },
+                    delegate { Wallpaper.Apply("lumut"); },
+                    delegate { Wallpaper.Apply("danau"); },
+                    delegate { Wallpaper.Apply("gurun"); },
+                    delegate { if (Wallpaper.CanRestore) Wallpaper.Restore(); else MessageBox.Show(this, L.T("Belum ada wallpaper lama yang tersimpan."), "LiquidMac"); } });
 
             Section("File Explorer");
             ExplorerCard();
@@ -5649,7 +5668,7 @@ namespace LiquidMac
 
         public static void RequestSettings() { if (SettingsRequested != null) SettingsRequested(); }
 
-        public const string Version = "1.7.61";
+        public const string Version = "1.7.62";
         public const string DonateUrl = "https://saweria.co/aashaf";
         public const string RepoUrl = "https://github.com/amarashaff/LiquidMac";
 

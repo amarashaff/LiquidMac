@@ -9,6 +9,7 @@ if not exist "%CSC%" set "CSC=C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.
 echo Mengompilasi LiquidMac.exe ...
 set "RES="
 for %%f in ("%~dp0assets\fonts\*.ttf") do call set RES=%%RES%% /resource:"%%f",font.%%~nxf
+for %%f in ("%~dp0assets\wallpapers\*.jpg") do call set RES=%%RES%% /resource:"%%f",wall.%%~nxf
 for %%f in ("%~dp0assets\cursors\regular\*.cur" "%~dp0assets\cursors\regular\*.ani") do call set RES=%%RES%% /resource:"%%f",cur.regular.%%~nxf
 for %%f in ("%~dp0assets\cursors\large\*.cur" "%~dp0assets\cursors\large\*.ani") do call set RES=%%RES%% /resource:"%%f",cur.large.%%~nxf
 "%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /unsafe ^

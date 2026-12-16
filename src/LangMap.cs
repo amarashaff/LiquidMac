@@ -592,6 +592,12 @@ namespace LiquidMac
             m["Pasang wallpaper gradien ungu-biru-merah muda. Wallpaper lama disimpan dan bisa dikembalikan."] = "Apply a purple-blue-pink gradient wallpaper. The old wallpaper is saved and can be restored.";
             m["Pasang"] = "Apply";
             m["Kembalikan"] = "Restore";
+            m["Wallpaper alam tenang"] = "Calm nature wallpapers";
+            m["Foto tenang: hutan pinus berkabut, hutan berlumut, danau pagi, dan gurun minimalis (dibuat dengan AI). Wallpaper lama disimpan dan bisa dikembalikan."] = "Calm photos: a misty pine forest, a mossy forest, a lake at dawn, and a minimalist desert (AI-generated). The old wallpaper is saved and can be restored.";
+            m["Hutan berkabut"] = "Misty forest";
+            m["Hutan lumut"] = "Mossy forest";
+            m["Danau pagi"] = "Morning lake";
+            m["Gurun"] = "Desert";
             m["Belum ada wallpaper lama yang tersimpan."] = "No previous wallpaper has been saved.";
             m["Ikon Explorer gaya macOS"] = "macOS-style Explorer icons";
             m["Folder biru, drive, This PC, dan Tong Sampah bergaya macOS (digambar LiquidMac). Explorer dimuat ulang; butuh izin admin."] = "macOS-style blue folders, drives, This PC, and Trash (drawn by LiquidMac). Explorer reloads; needs admin permission.";

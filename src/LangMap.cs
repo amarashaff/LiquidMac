@@ -593,6 +593,13 @@ namespace LiquidMac
             m["Pasang"] = "Apply";
             m["Kembalikan"] = "Restore";
             m["Wallpaper alam tenang"] = "Calm nature wallpapers";
+            m["Wallpaper bergerak"] = "Animated wallpaper";
+            m["Gradasi yang mengalir pelan di balik ikon desktop; jeda sendiri saat desktop tertutup atau laptop berat. Wallpaper asli kembali saat dimatikan."] = "A slow-flowing gradient behind the desktop icons; pauses when the desktop is covered or the PC is busy. Your own wallpaper returns when off.";
+            m["Samudra"] = "Ocean";
+            m["Zamrud"] = "Emerald";
+            m["Senja"] = "Sunset";
+            m["Aurora"] = "Aurora";
+            m["Grafit"] = "Graphite";
             m["Foto tenang: hutan pinus berkabut, hutan berlumut, danau pagi, dan gurun minimalis (dibuat dengan AI). Wallpaper lama disimpan dan bisa dikembalikan."] = "Calm photos: a misty pine forest, a mossy forest, a lake at dawn, and a minimalist desert (AI-generated). The old wallpaper is saved and can be restored.";
             m["Hutan berkabut"] = "Misty forest";
             m["Hutan lumut"] = "Mossy forest";

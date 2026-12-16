@@ -396,6 +396,7 @@ $a.Wait(-1) | Out-Null
 
         private static Image WallpaperImage()
         {
+            try { Bitmap lw = LiveWall.Still(); if (lw != null) return lw; } catch (Exception ex) { Log.Write("livewall lock: " + ex.Message); }
             string wp = WallpaperPath();
             if (wp != null && !wp.EndsWith("TranscodedWallpaper", StringComparison.OrdinalIgnoreCase))
                 try { using (FileStream fs = new FileStream(wp, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) return new Bitmap(Image.FromStream(fs)); } catch { }

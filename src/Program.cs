@@ -4120,6 +4120,7 @@ namespace LiquidMac
 
         public static void Apply(string variant)
         {
+            LiveWall.Set("");   // wallpaper bergerak menutupi wallpaper biasa: matikan dulu
             try
             {
                 using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop"))
@@ -4150,6 +4151,7 @@ namespace LiquidMac
 
         public static void Restore()
         {
+            LiveWall.Set("");
             string p = Settings.GetS("PrevWallpaper", "");
             if (p.Length > 0 && File.Exists(p))
                 Native.SystemParametersInfo(Native.SPI_SETDESKWALLPAPER, 0, p, Native.SPIF_UPDATEINIFILE | Native.SPIF_SENDCHANGE);
@@ -4487,6 +4489,7 @@ namespace LiquidMac
                     if (Environment.GetEnvironmentVariable("LM_CARDS") != null) { try { CardWidgets.SnapshotAll(d); _notch.SnapshotSkins(d); } catch (Exception ex) { Log.Write("cards snap: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_DOCKX") != null) { try { _dock.SnapshotStyles(d); } catch (Exception ex) { Log.Write("dock snap: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_WALLX") != null) { try { Wallpaper.GenerateSamudra(Path.Combine(d, "wallpaper-samudra.png"), 1920, 1080); foreach (string wn in Wallpaper.Photos) Log.Write("wall foto " + wn + ": " + Res.Extract("wall." + wn + ".jpg", Path.Combine(d, "wallpaper-" + wn + ".jpg"))); } catch (Exception ex) { Log.Write("wall snap: " + ex); } }
+                    if (Environment.GetEnvironmentVariable("LM_LIVEWALL") != null) { try { LiveWall.Snapshot(d); } catch (Exception ex) { Log.Write("livewall snap: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_NCCAL") != null) { try { foreach (string o in Environment.GetEnvironmentVariable("LM_NCCAL").Split('|')) new NotificationCenterForm().SnapshotCalendar(int.Parse(o), Path.Combine(d, "nccal" + o + ".png")); } catch (Exception ex) { Log.Write("nccal: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_TLDIAG") != null) { try { TrafficLights.Diag(d); } catch (Exception ex) { Log.Write("tldiag: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_TL") != null) { try { new TrafficLightForm(IntPtr.Zero).TestSprites(Path.Combine(d, "tl.png")); } catch (Exception ex) { Log.Write("tltest: " + ex); } }
@@ -4527,6 +4530,7 @@ namespace LiquidMac
             if (TaskbarGate.Enabled) TaskbarGate.Start();
             if (DesktopWidgetsForm.Enabled) DesktopWidgetsForm.Start();
             if (StickyNoteForm.Enabled) StickyNoteForm.Start();
+            if (LiveWall.Enabled) LiveWall.Start();
             if (Settings.Get("IslandPrivacy", true)) PrivacyWatch.Start(_notch);
             try { if (Settings.Get("MacFont", false) && !MacFont.Applied) MacFont.Apply(); } catch (Exception ex) { Log.Write("font: " + ex.Message); }
             try { if (Settings.Get("MacCursor", false) && !MacCursor.Applied) MacCursor.Apply(Settings.Get("MacCursorLarge", false)); } catch (Exception ex) { Log.Write("cursor: " + ex.Message); }
@@ -4824,6 +4828,7 @@ namespace LiquidMac
             try { FrameStyler.Stop(); } catch { }
             try { MacShadows.Stop(); } catch { }
             try { TaskbarGate.Stop(); } catch { }
+            try { LiveWall.Stop(); } catch { }
             try { SystemEvents.UserPreferenceChanged -= OnPrefChanged; SystemEvents.SessionSwitch -= OnSessionSwitch; } catch { }
             try { _lights.Stop(); } catch { }
             try { if (Program.SnapshotDir == null && Settings.Get("MacBanners", true)) NotifDb.RestoreWindowsBanners(); } catch { }
@@ -5300,6 +5305,10 @@ namespace LiquidMac
                 new EventHandler[] {
                     delegate { Wallpaper.Apply("samudra"); },
                     delegate { if (Wallpaper.CanRestore) Wallpaper.Restore(); else MessageBox.Show(this, L.T("Belum ada wallpaper lama yang tersimpan."), "LiquidMac"); } });
+            ChoiceCard(L.T("Wallpaper bergerak"), L.T("Gradasi yang mengalir pelan di balik ikon desktop; jeda sendiri saat desktop tertutup atau laptop berat. Wallpaper asli kembali saat dimatikan."),
+                new string[] { L.T("Mati"), L.T("Ungu"), L.T("Samudra"), L.T("Zamrud"), L.T("Senja"), L.T("Aurora"), L.T("Grafit") },
+                new EventHandler[] { delegate { LiveWall.Set(""); }, delegate { LiveWall.Set("ungu"); }, delegate { LiveWall.Set("samudra"); }, delegate { LiveWall.Set("zamrud"); }, delegate { LiveWall.Set("senja"); }, delegate { LiveWall.Set("aurora"); }, delegate { LiveWall.Set("grafit"); } },
+                delegate { return Idx(LiveWall.Keys, LiveWall.Current); });
             ButtonCard(L.T("Wallpaper alam tenang"), L.T("Foto tenang: hutan pinus berkabut, hutan berlumut, danau pagi, dan gurun minimalis (dibuat dengan AI). Wallpaper lama disimpan dan bisa dikembalikan."),
                 new string[] { L.T("Hutan berkabut"), L.T("Hutan lumut"), L.T("Danau pagi"), L.T("Gurun"), L.T("Kembalikan") },
                 new EventHandler[] {
@@ -5486,6 +5495,7 @@ namespace LiquidMac
             {
                 Button b = Btn(labels[i], danger && i == labels.Length - 1);
                 b.Click += actions[i];
+                b.Click += delegate { if (!IsDisposed) foreach (Action r in _restyles.ToArray()) r(); };   // mis. pasang wallpaper biasa mematikan yang bergerak
                 b.Location = new Point(bx, p.Height - Ui.P(42));
                 bx += b.Width + Ui.P(8);
                 p.Controls.Add(b);
@@ -5668,7 +5678,7 @@ namespace LiquidMac
 
         public static void RequestSettings() { if (SettingsRequested != null) SettingsRequested(); }
 
-        public const string Version = "1.7.62";
+        public const string Version = "1.7.63";
         public const string DonateUrl = "https://saweria.co/aashaf";
         public const string RepoUrl = "https://github.com/amarashaff/LiquidMac";
 

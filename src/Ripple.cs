@@ -33,11 +33,11 @@ namespace LiquidMac
             public Rectangle Box;
             public float AX, AY, AA, AT;                                   // lensa air di sekitar kursor: posisi, kekuatan 0..1, waktu
             public const float AR = 62f;
-            public Rectangle AuraBounds() { int e = (int)(AR + 26); return new Rectangle((int)AX - e, (int)AY - e, e * 2, e * 2); }
+            public Rectangle AuraBounds() { int e = (int)(AR + 30); return new Rectangle((int)AX - e, (int)AY - e, e * 2, e * 2); }
 
             public static Rectangle Bounds(Drop d)
             {
-                int e = (int)(d.Max + 22);
+                int e = (int)(d.Max + 30);
                 return new Rectangle((int)d.X - e, (int)d.Y - e, e * 2, e * 2);
             }
 
@@ -52,10 +52,10 @@ namespace LiquidMac
                     Drop d = drops[k];
                     float a = d.Age / d.Life; if (a >= 1) continue;
                     float ease = 1f - (float)Math.Pow(1 - a, 2.2);
-                    float env = (float)Math.Pow(1 - a, 1.2) * Math.Min(1f, a * 10f) * d.Amp;
-                    Ring(d, 4f + d.Max * ease, 6f + 8f * a, env);
+                    float env = (float)Math.Pow(1 - a, 1.4) * Math.Min(1f, a * 6f) * d.Amp;
+                    Ring(d, 4f + d.Max * ease, 9f + 10f * a, env);
                     float r2 = (4f + d.Max * ease) * 0.62f - 6f;
-                    if (r2 > 3) Ring(d, r2, 5f + 6f * a, env * 0.7f);
+                    if (r2 > 3) Ring(d, r2, 7f + 8f * a, env * 0.6f);
                 }
                 if (AA > 0.01f) Aura();
             }
@@ -76,26 +76,41 @@ namespace LiquidMac
                         {
                             float v = row[x];
                             float gx = (x < w - 1 ? row[x + 1] : v) - (x > 0 ? row[x - 1] : v), gy = dn[x] - up[x];
-                            int sx = Box.Left + x - bx + (int)(gx * 22f), sy = sy0 + (int)(gy * 22f);
-                            if (sx < 0) sx = 0; else if (sx >= bw) sx = bw - 1;
-                            if (sy < 0) sy = 0; else if (sy >= bh) sy = bh - 1;
-                            uint c = b0[sy * bw + sx];
-                            if (v == 0 && gx == 0 && gy == 0) { o[x] = c | 0xFF000000u; continue; }
-                            int r = (int)((c >> 16) & 255), g = (int)((c >> 8) & 255), b = (int)(c & 255);
-                            float t = (-gx - gy) * 2.2f + v * 0.35f;                   // cahaya dari kiri atas + puncak riak
-                            if (t > 0) { float k = Math.Min(0.85f, t); r += (int)((255 - r) * k); g += (int)((255 - g) * k); b += (int)((255 - b) * k); }
-                            else { float k = Math.Max(0.35f, 1 + t * 0.9f); r = (int)(r * k); g = (int)(g * k); b = (int)(b * k); }
+                            int px0 = Box.Left + x - bx;
+                            if (v == 0 && gx == 0 && gy == 0)
+                            {
+                                int qx = px0 < 0 ? 0 : px0 >= bw ? bw - 1 : px0, qy = sy0 < 0 ? 0 : sy0 >= bh ? bh - 1 : sy0;
+                                o[x] = b0[qy * bw + qx] | 0xFF000000u; continue;
+                            }
+                            float fx = px0 + gx * 26f, fy = sy0 + gy * 26f;            // pembiasan, diambil bilinear agar halus
+                            if (fx < 0) fx = 0; else if (fx > bw - 1.001f) fx = bw - 1.001f;
+                            if (fy < 0) fy = 0; else if (fy > bh - 1.001f) fy = bh - 1.001f;
+                            int ix = (int)fx, iy = (int)fy; int ax = (int)((fx - ix) * 256), ay = (int)((fy - iy) * 256);
+                            int ix1 = ix + 1 < bw ? ix + 1 : ix, iy1 = iy + 1 < bh ? iy + 1 : iy;
+                            uint c00 = b0[iy * bw + ix], c10 = b0[iy * bw + ix1], c01 = b0[iy1 * bw + ix], c11 = b0[iy1 * bw + ix1];
+                            int r = Lerp2((int)(c00 >> 16) & 255, (int)(c10 >> 16) & 255, (int)(c01 >> 16) & 255, (int)(c11 >> 16) & 255, ax, ay);
+                            int g = Lerp2((int)(c00 >> 8) & 255, (int)(c10 >> 8) & 255, (int)(c01 >> 8) & 255, (int)(c11 >> 8) & 255, ax, ay);
+                            int b = Lerp2((int)c00 & 255, (int)c10 & 255, (int)c01 & 255, (int)c11 & 255, ax, ay);
+                            float t = (-gx - gy) * 1.1f + v * 0.18f;                   // kilau lembut dari kiri atas, bayangan tipis
+                            if (t > 0) { float k = Math.Min(0.4f, t); r += (int)((255 - r) * k); g += (int)((255 - g) * k); b += (int)((255 - b) * k); }
+                            else { float k = Math.Max(0.72f, 1 + t * 0.7f); r = (int)(r * k); g = (int)(g * k); b = (int)(b * k); }
                             o[x] = 0xFF000000u | (uint)r << 16 | (uint)g << 8 | (uint)b;
                         }
                     }
                 }
             }
 
+            private static int Lerp2(int a, int b, int c, int d, int ax, int ay)
+            {
+                int top = a + (((b - a) * ax) >> 8), bot = c + (((d - c) * ax) >> 8);
+                return top + (((bot - top) * ay) >> 8);
+            }
+
             // Lensa air yang mengikuti kursor: cahaya lembut di tengah + tepi bergelombang.
             private void Aura()
             {
-                float ro = AR + 22, ro2 = ro * ro;
-                float p3c = (float)Math.Cos(AT * 2.6f), p3s = (float)Math.Sin(AT * 2.6f), p5c = (float)Math.Cos(AT * 3.4f), p5s = (float)Math.Sin(AT * 3.4f);
+                float ro = AR + 26, ro2 = ro * ro;
+                float p3c = (float)Math.Cos(AT * 1.3f), p3s = (float)Math.Sin(AT * 1.3f), p5c = (float)Math.Cos(AT * 1.7f), p5s = (float)Math.Sin(AT * 1.7f);
                 int x0 = Math.Max(Box.Left, (int)(AX - ro)), x1 = Math.Min(Box.Right, (int)(AX + ro) + 1);
                 int y0 = Math.Max(Box.Top, (int)(AY - ro)), y1 = Math.Min(Box.Bottom, (int)(AY + ro) + 1);
                 int w = Box.Width;
@@ -112,10 +127,10 @@ namespace LiquidMac
                             float inv = dist > 0.001f ? 1f / dist : 0f, cs = dx * inv, sn = dy * inv, c2 = cs * cs, s2 = sn * sn;
                             float s3 = sn * (3 - 4 * s2), c3 = cs * (4 * c2 - 3);
                             float s5 = sn * (16 * s2 * s2 - 20 * s2 + 5), c5 = cs * (16 * c2 * c2 - 20 * c2 + 5);
-                            float r = AR + 4f * (s3 * p3c + c3 * p3s) + 3f * (s5 * p5c - c5 * p5s);   // tepi bergoyang: sin(3a+t1), sin(5a-t2)
+                            float r = AR + 2.5f * (s3 * p3c + c3 * p3s) + 1.5f * (s5 * p5c - c5 * p5s);   // tepi bergoyang: sin(3a+t1), sin(5a-t2)
                             float v = 0;
-                            float k = dist / r; if (k < 1) { float m = 1 - k * k; v += 0.45f * m * m; }                         // kubah lensa
-                            float sr = (dist - r) / 7f; if (sr > -2 && sr < 2) { float hs = sr * 0.5f; v += (float)Math.Sin(sr * 1.5707963f) * (1 - hs * hs) * 1.1f; }
+                            float k = dist / r; if (k < 1) { float m = 1 - k * k; v += 0.6f * m * m; }                         // kubah lensa
+                            float sr = (dist - r) / 9f; if (sr > -2 && sr < 2) { float hs = sr * 0.5f; v += (float)Math.Sin(sr * 1.5707963f) * (1 - hs * hs) * 0.55f; }
                             row[x] += v * AA;
                         }
                     }
@@ -266,7 +281,7 @@ namespace LiquidMac
             Host w = new Host(); IntPtr parent = IntPtr.Zero, def = IntPtr.Zero;
             Drop[] drops = new Drop[10]; int n = 0;
             Painter p = new Painter(); w.P = p;
-            bool shown = false; Rectangle lastBox = Rectangle.Empty; PT testPt = new PT(); long testUntil = 0;
+            bool shown = false; Rectangle lastBox = Rectangle.Empty; PT testPt = new PT(); long testUntil = 0, deskSince = -1;
             PT last = new PT(); bool have = false; float travel = 0; long lastSpawn = 0, lastMove = 0; bool wasDown = false;
             System.Windows.Forms.Timer tm = new System.Windows.Forms.Timer(); tm.Interval = 40;
             Stopwatch clock = Stopwatch.StartNew(); double prev = 0; long nextCheck = 0;
@@ -289,7 +304,7 @@ namespace LiquidMac
                         string tf = Path.Combine(Log.Dir, "ripple-test");                 // uji: berkas berisi "x y" -> kursor semu di titik itu 4 dtk
                         if (File.Exists(tf))
                         {
-                            try { string[] a = File.ReadAllText(tf).Trim().Split(' '); testPt.X = int.Parse(a[0]); testPt.Y = int.Parse(a[1]); testUntil = ms + 4000; } catch { }
+                            try { string[] a = File.ReadAllText(tf).Trim().Split(' '); testPt.X = int.Parse(a[0]); testPt.Y = int.Parse(a[1]); testUntil = ms + 4000; deskSince = ms - 3000; } catch { }
                             try { File.Delete(tf); } catch { }
                             Log.Write("riak uji di " + testPt.X + "," + testPt.Y);
                         }
@@ -301,21 +316,23 @@ namespace LiquidMac
                     bool down = (GetAsyncKeyState(1) & 0x8000) != 0;
                     bool desk = ok && OnDesktop(c) && !(PerfGuard.Heavy && !PerfGuard.LowMem);   // jeda hanya saat CPU berat (riak hampir tanpa RAM)
                     if (ms < testUntil) { c = testPt; ok = true; desk = true; }
-                    if (desk)
+                    if (desk) { if (deskSince < 0) deskSince = ms; } else deskSince = -1;
+                    bool act = desk && ms - deskSince >= 3000;                              // efek baru muncul setelah kursor 3 dtk di wallpaper
+                    if (act)
                     {
                         if (have)
                         {
                             float mv = (float)Math.Sqrt((c.X - last.X) * (float)(c.X - last.X) + (c.Y - last.Y) * (float)(c.Y - last.Y));
                             if (mv > 0.5f) { travel += mv; lastMove = ms; }
                         }
-                        if (travel >= 22 && ms - lastSpawn >= 50) { Add(drops, ref n, new Drop(c.X, c.Y, 60, 1.0f, 1f)); travel = 0; lastSpawn = ms; }
-                        else if (ms - lastMove >= 320 && ms - lastSpawn >= 1000) { Add(drops, ref n, new Drop(c.X, c.Y, 80, 1.4f, 1.1f)); travel = 0; lastSpawn = ms; }   // diam: tetes berulang
-                        if (down && !wasDown) { Add(drops, ref n, new Drop(c.X, c.Y, 110, 1.6f, 1.2f)); lastSpawn = ms; }
+                        if (travel >= 40 && ms - lastSpawn >= 120) { Add(drops, ref n, new Drop(c.X, c.Y, 70, 1.6f, 0.75f)); travel = 0; lastSpawn = ms; }
+                        else if (ms - lastMove >= 500 && ms - lastSpawn >= 1800) { Add(drops, ref n, new Drop(c.X, c.Y, 85, 2.0f, 0.8f)); travel = 0; lastSpawn = ms; }   // diam: tetes berulang
+                        if (down && !wasDown) { Add(drops, ref n, new Drop(c.X, c.Y, 120, 2.2f, 1f)); lastSpawn = ms; }
                     }
                     else travel = 0;
                     last = c; have = ok; wasDown = down;
-                    float tgt = desk ? 1f : 0f; p.AA += (tgt - p.AA) * Math.Min(1f, dt * 7f);
-                    if (desk) { if (p.AA < 0.02f) { p.AX = c.X; p.AY = c.Y; } float f = Math.Min(1f, dt * 16f); p.AX += (c.X - p.AX) * f; p.AY += (c.Y - p.AY) * f; }
+                    float tgt = act ? 1f : 0f; p.AA += (tgt - p.AA) * (1f - (float)Math.Exp(-dt * 2.5f));   // muncul/hilang perlahan
+                    if (act) { if (p.AA < 0.02f) { p.AX = c.X; p.AY = c.Y; } float f = 1f - (float)Math.Exp(-dt * 9f); p.AX += (c.X - p.AX) * f; p.AY += (c.Y - p.AY) * f; }
                     p.AT += dt; bool aura = p.AA > 0.01f;
 
                     // --- umur riak ---
@@ -323,7 +340,7 @@ namespace LiquidMac
                     for (int i = 0; i < n; i++) { drops[i].Age += dt; if (drops[i].Age < drops[i].Life) drops[j++] = drops[i]; }
                     for (int i = j; i < n; i++) drops[i] = null;
                     n = j;
-                    int iv = (n > 0 || aura) ? (ms - lastMove < 400 || ms - lastSpawn < 300 ? 16 : 33) : 40;
+                    int iv = (n > 0 || aura) ? 16 : 40;
                     if (tm.Interval != iv) tm.Interval = iv;
                     if (n == 0 && !aura)
                     {

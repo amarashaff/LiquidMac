@@ -142,7 +142,8 @@ namespace LiquidMac
         // ---------- CAHAYA BERPENDAR: cahaya lembut mengikuti kursor dan menerangi warna wallpaper di bawahnya ----------
         private sealed unsafe class Glow
         {
-            public const float Rad = 150f;
+            public const float Rad = 85f, Halo = 34f;                     // jari-jari kaca, lebar pendar di luar tepi
+            private int[] _r = new int[0], _g = new int[0], _b = new int[0], _t = new int[0];
             public float X, Y, A, T;                                       // posisi (meluncur lembut), kekuatan 0..1, waktu
 
             public void Update(bool act, float cx, float cy, float dt)
@@ -153,14 +154,30 @@ namespace LiquidMac
                 T += dt;
             }
             public bool Empty { get { return A <= 0; } }
-            public Rectangle Bounds() { int e = (int)Rad + 2; return new Rectangle((int)X - e, (int)Y - e, e * 2, e * 2); }
+            public Rectangle Bounds() { int e = (int)(Rad + Halo) + 2; return new Rectangle((int)X - e, (int)Y - e, e * 2, e * 2); }
 
-            // Warna cahaya diambil dari wallpaper itu sendiri (dicerahkan), jadi menyatu dengan wallpaper apa pun.
+            // Kaca buram: isi = wallpaper di-blur + sedikit putih susu, tepi = garis cahaya tipis berpendar + pendar lembut di luar.
             public void Compose(Painter p, uint[] bg, int bw, int bh, int bx, int by)
             {
                 Rectangle box = p.Box; int w = box.Width, h = box.Height;
                 if (p.Out.Length < w * h) p.Out = new uint[w * h];
-                float r2 = Rad * Rad, pulse = A * (0.88f + 0.12f * (float)Math.Sin(T * 2.2));   // berpendar pelan
+                const int B = 9;                                                    // jari-jari blur (2x kotak = mendekati gaussian)
+                int ew = w + B * 4, eh = h + B * 4, n = ew * eh;
+                if (_r.Length < n) { _r = new int[n]; _g = new int[n]; _b = new int[n]; _t = new int[n]; }
+                for (int y = 0; y < eh; y++)
+                {
+                    int py = box.Top - B * 2 + y - by; if (py < 0) py = 0; else if (py >= bh) py = bh - 1;
+                    for (int x = 0; x < ew; x++)
+                    {
+                        int px = box.Left - B * 2 + x - bx; if (px < 0) px = 0; else if (px >= bw) px = bw - 1;
+                        uint c = bg[py * bw + px]; int i = y * ew + x;
+                        _r[i] = (int)(c >> 16) & 255; _g[i] = (int)(c >> 8) & 255; _b[i] = (int)c & 255;
+                    }
+                }
+                for (int k = 0; k < 2; k++) { BlurH(_r, ew, eh, B); BlurV(_r, ew, eh, B); BlurH(_g, ew, eh, B); BlurV(_g, ew, eh, B); BlurH(_b, ew, eh, B); BlurV(_b, ew, eh, B); }
+
+                float pulse = 0.8f + 0.2f * (float)Math.Sin(T * 2.2);                 // berpendar pelan
+                float ro = Rad + Halo;
                 fixed (uint* o0 = p.Out) fixed (uint* b0 = bg)
                 {
                     for (int y = 0; y < h; y++)
@@ -168,29 +185,81 @@ namespace LiquidMac
                         int sy = box.Top + y, py0 = sy - by; if (py0 < 0) py0 = 0; else if (py0 >= bh) py0 = bh - 1;
                         float dy = sy + 0.5f - Y, dy2 = dy * dy;
                         uint* o = o0 + y * w; uint* brow = b0 + py0 * bw;
+                        int er = (y + B * 2) * ew + B * 2;
                         for (int x = 0; x < w; x++)
                         {
                             int sx = box.Left + x, px0 = sx - bx; if (px0 < 0) px0 = 0; else if (px0 >= bw) px0 = bw - 1;
                             uint c = brow[px0];
-                            float dx = sx + 0.5f - X, q = (dx * dx + dy2) / r2;
-                            if (q >= 1f || pulse <= 0) { o[x] = c | 0xFF000000u; continue; }
-                            float wgt = 1 - q; wgt = wgt * wgt * pulse;                   // jatuh lembut ke tepi
-                            float core = 1 - q * 5f; core = core > 0 ? core * core * pulse * 0.10f : 0f;
-                            int r = (int)((c >> 16) & 255), g = (int)((c >> 8) & 255), b = (int)(c & 255);
-                            float lr = Math.Min(255f, r * 1.9f + 30), lg = Math.Min(255f, g * 1.9f + 30), lb = Math.Min(255f, b * 1.9f + 30);
-                            float k = wgt * 0.7f;
-                            float fr = r + (lr - r) * k, fg = g + (lg - g) * k, fb = b + (lb - b) * k;
-                            fr += (255 - fr) * core; fg += (255 - fg) * core; fb += (255 - fb) * core;
-                            o[x] = 0xFF000000u | (uint)fr << 16 | (uint)fg << 8 | (uint)fb;
+                            float dx = sx + 0.5f - X, q = dx * dx + dy2;
+                            if (q >= ro * ro || A <= 0) { o[x] = c | 0xFF000000u; continue; }
+                            float dist = (float)Math.Sqrt(q);
+                            float r0 = (c >> 16) & 255, g0 = (c >> 8) & 255, b0c = c & 255;
+                            float r = r0, g = g0, b = b0c;
+                            // warna cahaya = warna wallpaper dicerahkan
+                            float lr = Math.Min(255f, r0 * 1.6f + 70), lg = Math.Min(255f, g0 * 1.6f + 70), lb = Math.Min(255f, b0c * 1.6f + 70);
+                            float inside = Math.Max(0f, Math.Min(1f, Rad - dist + 0.5f));      // tepi kaca halus (anti-alias)
+                            if (inside > 0)
+                            {
+                                int ei = er + x;
+                                float fr = _r[ei], fg = _g[ei], fb = _b[ei];
+                                float milk = 0.2f + 0.08f * (1f - (dy + Rad) / (2f * Rad));     // putih susu, sedikit lebih terang di atas
+                                fr += (255 - fr) * milk; fg += (255 - fg) * milk; fb += (255 - fb) * milk;
+                                float edge = dist / Rad; edge = edge * edge * edge * 0.18f;        // tepi dalam sedikit lebih terang (tebal kaca)
+                                fr += (lr - fr) * edge; fg += (lg - fg) * edge; fb += (lb - fb) * edge;
+                                r += (fr - r) * inside; g += (fg - g) * inside; b += (fb - b) * inside;
+                            }
+                            float rim = 1f - Math.Abs(dist - Rad) / 1.8f;                        // garis cahaya tipis
+                            float glow = dist > Rad ? 1f - (dist - Rad) / Halo : 0f;              // pendar lembut di luar
+                            float add = (rim > 0 ? rim * 0.85f : 0f) + (glow > 0 ? glow * glow * 0.35f : 0f);
+                            add *= pulse; if (add > 1) add = 1;
+                            r += (lr - r) * add; g += (lg - g) * add; b += (lb - b) * add;
+                            // menyala / padam perlahan
+                            r = r0 + (r - r0) * A; g = g0 + (g - g0) * A; b = b0c + (b - b0c) * A;
+                            o[x] = 0xFF000000u | (uint)r << 16 | (uint)g << 8 | (uint)b;
                         }
                     }
+                }
+            }
+
+            // blur kotak satu arah dengan jumlah berjalan (sekali lewat per baris/kolom)
+            private int[] _line = new int[0];
+            private void BlurH(int[] a, int w, int h, int r)
+            {
+                if (_line.Length < Math.Max(w, h)) _line = new int[Math.Max(w, h)];
+                int d = r * 2 + 1;
+                for (int y = 0; y < h; y++)
+                {
+                    int o = y * w, sum = 0;
+                    for (int x = -r; x <= r; x++) sum += a[o + Math.Max(0, Math.Min(w - 1, x))];
+                    for (int x = 0; x < w; x++)
+                    {
+                        _line[x] = sum / d;
+                        sum += a[o + Math.Min(w - 1, x + r + 1)] - a[o + Math.Max(0, x - r)];
+                    }
+                    Array.Copy(_line, 0, a, o, w);
+                }
+            }
+            private void BlurV(int[] a, int w, int h, int r)
+            {
+                if (_line.Length < Math.Max(w, h)) _line = new int[Math.Max(w, h)];
+                int d = r * 2 + 1;
+                for (int x = 0; x < w; x++)
+                {
+                    int sum = 0;
+                    for (int y = -r; y <= r; y++) sum += a[Math.Max(0, Math.Min(h - 1, y)) * w + x];
+                    for (int y = 0; y < h; y++)
+                    {
+                        _line[y] = sum / d;
+                        sum += a[Math.Min(h - 1, y + r + 1) * w + x] - a[Math.Max(0, y - r) * w + x];
+                    }
+                    for (int y = 0; y < h; y++) a[y * w + x] = _line[y];
                 }
             }
 
             // uji: cahaya di kanvas
             public static void Snapshot(string dir, uint[] bg, uint[] plain, int W, int H)
             {
-                Glow gl = new Glow(); gl.X = 450; gl.Y = 250; gl.A = 1; gl.T = 0.7f;
+                Glow gl = new Glow(); gl.X = 430; gl.Y = 240; gl.A = 1; gl.T = 0.7f;
                 Painter p = new Painter(); p.Box = new Rectangle(0, 0, W, H);
                 Stopwatch sw = Stopwatch.StartNew();
                 for (int i = 0; i < 20; i++) gl.Compose(p, bg, W, H, 0, 0);

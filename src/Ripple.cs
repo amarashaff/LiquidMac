@@ -212,6 +212,15 @@ namespace LiquidMac
                 for (int y = ay; y <= by; y++) for (int x = ax; x <= bx; x++) { int k = y * gw + x; Dv[k] = -0.5f * (U[k + 1] - U[k - 1] + V[k + gw] - V[k - gw]); }
                 for (int it = 0; it < 14; it++)
                     for (int y = ay; y <= by; y++) for (int x = ax; x <= bx; x++) { int k = y * gw + x; P[k] = (Dv[k] + P[k - 1] + P[k + 1] + P[k - gw] + P[k + gw]) * 0.25f; }
+                // 2b) kekentalan ringan: ratakan arus dengan tetangga -> lengkung lebih halus
+                for (int y = ay; y <= by; y++) for (int x = ax; x <= bx; x++) { int k = y * gw + x; U0[k] = U[k]; V0[k] = V[k]; }
+                for (int y = ay; y <= by; y++)
+                    for (int x = ax; x <= bx; x++)
+                    {
+                        int k = y * gw + x;
+                        U[k] = U0[k] * 0.6f + (U0[k - 1] + U0[k + 1] + U0[k - gw] + U0[k + gw]) * 0.1f;
+                        V[k] = V0[k] * 0.6f + (V0[k - 1] + V0[k + 1] + V0[k - gw] + V0[k + gw]) * 0.1f;
+                    }
                 // 3) redam (air kembali tenang) + kotak aktif baru
                 float f = (float)Math.Exp(-dt * 1.5f);
                 int nx0 = int.MaxValue, nx1 = -1, ny0 = int.MaxValue, ny1 = -1;
@@ -252,53 +261,63 @@ namespace LiquidMac
                     for (int x = cx0; x <= cx1; x++) { int k = y * gw + x; SH[k] = -(OX[k + 1] - OX[k - 1] + OY[k + gw] - OY[k - gw]) / (2f * G); }
             }
 
+            // Per baris, per sel kisi (8 px): sel yang diam disalin utuh; sel bergerak diinterpolasi linear bertahap (tanpa floor per piksel).
             public void Compose(Painter p, uint[] bg, int bw, int bh, int bx, int by)
             {
                 Offsets();
                 Rectangle box = p.Box; int w = box.Width, h = box.Height;
                 if (p.Out.Length < w * h) p.Out = new uint[w * h];
-                fixed (uint* o0 = p.Out) fixed (uint* b0 = bg) fixed (float* gx0 = OX) fixed (float* gy0 = OY) fixed (float* sh0 = SH)
+                const float invG = 1f / G;
+                fixed (uint* o0 = p.Out) fixed (uint* b0 = bg) fixed (float* X0 = OX) fixed (float* Y0 = OY) fixed (float* S0 = SH)
                 {
                     for (int y = 0; y < h; y++)
                     {
-                        int sy = box.Top + y; float fgy = (sy - oy) / (float)G; int cy = (int)Math.Floor(fgy); float fy = fgy - cy;
-                        bool rowIn = cy >= 0 && cy < gh - 1;
+                        int sy = box.Top + y; float fgy = (sy - oy) * invG; int cy = (int)Math.Floor(fgy); float fy = fgy - cy;
                         uint* o = o0 + y * w;
                         int py0 = sy - by; if (py0 < 0) py0 = 0; else if (py0 >= bh) py0 = bh - 1;
                         uint* brow = b0 + py0 * bw;
-                        for (int x = 0; x < w; x++)
+                        bool rowIn = cy >= 0 && cy < gh - 1;
+                        int x = 0;
+                        while (x < w)
                         {
-                            int sx = box.Left + x, px0 = sx - bx;
-                            float dx = 0, dy = 0, sh = 0;
-                            if (rowIn)
+                            int sx = box.Left + x, rel = sx - ox, cx = rel >= 0 ? rel / G : -1 - (-rel - 1) / G;
+                            int end = Math.Min(w, x + (ox + (cx + 1) * G - sx));          // akhir sel ini
+                            float l0 = 0, r0 = 0, l1 = 0, r1 = 0, ls = 0, rs = 0;
+                            bool mv = false;
+                            if (rowIn && cx >= 0 && cx < gw - 1)
                             {
-                                float fgx = (sx - ox) / (float)G; int cx = (int)Math.Floor(fgx);
-                                if (cx >= 0 && cx < gw - 1)
+                                int i = cy * gw + cx;
+                                if (X0[i] != 0 || X0[i + 1] != 0 || X0[i + gw] != 0 || X0[i + gw + 1] != 0 || Y0[i] != 0 || Y0[i + 1] != 0 || Y0[i + gw] != 0 || Y0[i + gw + 1] != 0)
                                 {
-                                    int i = cy * gw + cx; float ax = fgx - cx;
-                                    float t0 = gx0[i] + (gx0[i + 1] - gx0[i]) * ax, t1 = gx0[i + gw] + (gx0[i + gw + 1] - gx0[i + gw]) * ax; dx = t0 + (t1 - t0) * fy;
-                                    t0 = gy0[i] + (gy0[i + 1] - gy0[i]) * ax; t1 = gy0[i + gw] + (gy0[i + gw + 1] - gy0[i + gw]) * ax; dy = t0 + (t1 - t0) * fy;
-                                    if (dx != 0 || dy != 0) { t0 = sh0[i] + (sh0[i + 1] - sh0[i]) * ax; t1 = sh0[i + gw] + (sh0[i + gw + 1] - sh0[i + gw]) * ax; sh = t0 + (t1 - t0) * fy; }
+                                    mv = true;
+                                    l0 = X0[i] + (X0[i + gw] - X0[i]) * fy; r0 = X0[i + 1] + (X0[i + gw + 1] - X0[i + 1]) * fy;
+                                    l1 = Y0[i] + (Y0[i + gw] - Y0[i]) * fy; r1 = Y0[i + 1] + (Y0[i + gw + 1] - Y0[i + 1]) * fy;
+                                    ls = S0[i] + (S0[i + gw] - S0[i]) * fy; rs = S0[i + 1] + (S0[i + gw + 1] - S0[i + 1]) * fy;
                                 }
                             }
-                            if (dx == 0 && dy == 0)
+                            if (!mv)
                             {
-                                int qx = px0 < 0 ? 0 : px0 >= bw ? bw - 1 : px0;
-                                o[x] = brow[qx] | 0xFF000000u; continue;
+                                for (; x < end; x++) { int px = box.Left + x - bx; if (px < 0) px = 0; else if (px >= bw) px = bw - 1; o[x] = brow[px] | 0xFF000000u; }
+                                continue;
                             }
-                            float fx = px0 - dx, fy2 = py0 - dy;
-                            if (fx < 0) fx = 0; else if (fx > bw - 1.001f) fx = bw - 1.001f;
-                            if (fy2 < 0) fy2 = 0; else if (fy2 > bh - 1.001f) fy2 = bh - 1.001f;
-                            int ix = (int)fx, iy = (int)fy2; int bxa = (int)((fx - ix) * 256), bya = (int)((fy2 - iy) * 256);
-                            int ix1 = ix + 1 < bw ? ix + 1 : ix, iy1 = iy + 1 < bh ? iy + 1 : iy;
-                            uint c00 = b0[iy * bw + ix], c10 = b0[iy * bw + ix1], c01 = b0[iy1 * bw + ix], c11 = b0[iy1 * bw + ix1];
-                            int r = Painter.Lerp2((int)(c00 >> 16) & 255, (int)(c10 >> 16) & 255, (int)(c01 >> 16) & 255, (int)(c11 >> 16) & 255, bxa, bya);
-                            int g = Painter.Lerp2((int)(c00 >> 8) & 255, (int)(c10 >> 8) & 255, (int)(c01 >> 8) & 255, (int)(c11 >> 8) & 255, bxa, bya);
-                            int b = Painter.Lerp2((int)c00 & 255, (int)c10 & 255, (int)c01 & 255, (int)c11 & 255, bxa, bya);
-                            float t = sh * 0.5f; if (t > 0.06f) t = 0.06f; else if (t < -0.05f) t = -0.05f;   // cahaya lewat air: memampat sedikit terang
-                            if (t > 0) { r += (int)((255 - r) * t); g += (int)((255 - g) * t); b += (int)((255 - b) * t); }
-                            else { float k = 1 + t; r = (int)(r * k); g = (int)(g * k); b = (int)(b * k); }
-                            o[x] = 0xFF000000u | (uint)r << 16 | (uint)g << 8 | (uint)b;
+                            float t0 = (sx - (ox + cx * G)) * invG;
+                            float dx = l0 + (r0 - l0) * t0, ddx = (r0 - l0) * invG, dy = l1 + (r1 - l1) * t0, ddy = (r1 - l1) * invG, sh = ls + (rs - ls) * t0, dsh = (rs - ls) * invG;
+                            for (; x < end; x++, dx += ddx, dy += ddy, sh += dsh)
+                            {
+                                float fx = box.Left + x - bx - dx, fy2 = py0 - dy;
+                                if (fx < 0) fx = 0; else if (fx > bw - 1.001f) fx = bw - 1.001f;
+                                if (fy2 < 0) fy2 = 0; else if (fy2 > bh - 1.001f) fy2 = bh - 1.001f;
+                                int ix = (int)fx, iy = (int)fy2; int bxa = (int)((fx - ix) * 256), bya = (int)((fy2 - iy) * 256);
+                                int ix1 = ix + 1 < bw ? ix + 1 : ix, iy1 = iy + 1 < bh ? iy + 1 : iy;
+                                uint c00 = b0[iy * bw + ix], c10 = b0[iy * bw + ix1], c01 = b0[iy1 * bw + ix], c11 = b0[iy1 * bw + ix1];
+                                int r = Painter.Lerp2((int)(c00 >> 16) & 255, (int)(c10 >> 16) & 255, (int)(c01 >> 16) & 255, (int)(c11 >> 16) & 255, bxa, bya);
+                                int g = Painter.Lerp2((int)(c00 >> 8) & 255, (int)(c10 >> 8) & 255, (int)(c01 >> 8) & 255, (int)(c11 >> 8) & 255, bxa, bya);
+                                int b = Painter.Lerp2((int)c00 & 255, (int)c10 & 255, (int)c01 & 255, (int)c11 & 255, bxa, bya);
+                                float t = sh * 0.5f; if (t > 0.06f) t = 0.06f; else if (t < -0.05f) t = -0.05f;   // cahaya lewat air: memampat sedikit terang
+                                if (t > 0) { r += (int)((255 - r) * t); g += (int)((255 - g) * t); b += (int)((255 - b) * t); }
+                                else { float k = 1 + t; r = (int)(r * k); g = (int)(g * k); b = (int)(b * k); }
+                                o[x] = 0xFF000000u | (uint)r << 16 | (uint)g << 8 | (uint)b;
+                            }
                         }
                     }
                 }

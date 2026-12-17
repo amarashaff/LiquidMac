@@ -24,10 +24,11 @@ namespace LiquidMac
         public static bool Enabled { get { return Settings.Get("WallRipple", false); } }
         public static IntPtr Hwnd;                       // dibaca LiveWall agar tidak berebut urutan z
 
-        // Gaya: "riak" (gelombang air) atau "cahaya" (cahaya berpendar). Disimpan di WallRippleStyle; dibaca thread riak lewat _style.
-        public static readonly string[] Styles = new string[] { "riak", "cahaya" };
+        // Gaya: "riak" (gelombang air) atau "arus" (seperti tangan bergerak di dalam air). Disimpan di WallRippleStyle; dibaca thread riak lewat _style.
+        public static readonly string[] Styles = new string[] { "riak", "arus" };
         private static volatile string _style;
-        public static string Style { get { string v = _style; if (v == null) _style = v = Settings.GetS("WallRippleStyle", "riak"); return v; } }
+        public static string Style { get { string v = _style; if (v == null) _style = v = Norm(Settings.GetS("WallRippleStyle", "riak")); return v; } }
+        private static string Norm(string k) { return k == "cahaya" ? "arus" : k; }   // gaya lama "cahaya" diganti "arus"
         public static void SetStyle(string k) { Settings.SetS("WallRippleStyle", k); _style = k; }
 
         private sealed class Drop { public float X, Y, Max, Life, Amp, Age; public Drop(float x, float y, float max, float life, float amp) { X = x; Y = y; Max = max; Life = life; Amp = amp; } }
@@ -139,117 +140,186 @@ namespace LiquidMac
         }
 
 
-        // ---------- CAHAYA BERPENDAR: cahaya lembut mengikuti kursor dan menerangi warna wallpaper di bawahnya ----------
-        private sealed unsafe class Glow
+        // ---------- ARUS AIR: seperti tangan bergerak di dalam air ----------
+        // Simulasi aliran sederhana (kecepatan U,V pada kisi 8 px): kursor mendorong air, aliran terbawa (adveksi), dibuat tak-mampat
+        // (proyeksi tekanan -> pusaran alami di belakang gerakan), lalu meredam. Wallpaper dibiaskan menurut arus + goyangan halus.
+        private sealed unsafe class Flow
         {
-            public const float Rad = 125f, Halo = 0f;                     // jari-jari area blur (memudar halus ke tepi, tanpa garis)
-            private int[] _r = new int[0], _g = new int[0], _b = new int[0], _t = new int[0];
-            public float X, Y, A, T;                                       // posisi (meluncur lembut), kekuatan 0..1, waktu
+            const int G = 8; const float Hand = 60f, MaxV = 2200f, Shift = 0.05f;
+            int gw, gh, ox, oy; public float T;
+            float[] U = new float[0], V = new float[0], U0 = new float[0], V0 = new float[0], P = new float[0], Dv = new float[0], OX = new float[0], OY = new float[0], SH = new float[0];
+            int x0 = 1, y0 = 1, x1 = 0, y1 = 0, cx0 = 1, cy0 = 1, cx1 = 0, cy1 = 0;
 
-            public void Update(bool act, float cx, float cy, float dt)
+            public void Ensure(Rectangle vs)
             {
-                if (act) { if (A < 0.02f) { X = cx; Y = cy; } float f = 1f - (float)Math.Exp(-dt * 10f); X += (cx - X) * f; Y += (cy - Y) * f; }
-                A += ((act ? 1f : 0f) - A) * (1f - (float)Math.Exp(-dt * 3f));   // menyala / padam perlahan
-                if (!act && A < 0.01f) A = 0;
-                T += dt;
+                int w = vs.Width / G + 4, h = vs.Height / G + 4;
+                if (w == gw && h == gh && ox == vs.Left && oy == vs.Top) return;
+                gw = w; gh = h; ox = vs.Left; oy = vs.Top; int n = w * h;
+                U = new float[n]; V = new float[n]; U0 = new float[n]; V0 = new float[n]; P = new float[n]; Dv = new float[n]; OX = new float[n]; OY = new float[n]; SH = new float[n];
+                x0 = y0 = 1; x1 = y1 = 0; cx0 = cy0 = 1; cx1 = cy1 = 0;
             }
-            public bool Empty { get { return A <= 0; } }
-            public Rectangle Bounds() { int e = (int)(Rad + Halo) + 2; return new Rectangle((int)X - e, (int)Y - e, e * 2, e * 2); }
+            public void Clear() { if (gw == 0) return; Array.Clear(U, 0, U.Length); Array.Clear(V, 0, V.Length); Array.Clear(OX, 0, OX.Length); Array.Clear(OY, 0, OY.Length); Array.Clear(SH, 0, SH.Length); x0 = y0 = 1; x1 = y1 = 0; cx0 = cy0 = 1; cx1 = cy1 = 0; }
+            public bool Empty { get { return x1 < x0; } }
 
-            // Kaca buram tanpa tepi: wallpaper di sekitar kursor diburamkan, kuat di tengah dan memudar halus ke luar.
-            public void Compose(Painter p, uint[] bg, int bw, int bh, int bx, int by)
+            // Tangan bergerak dari (ax,ay) ke (bx,by) dalam dt detik: air di sekitarnya ikut terdorong searah gerakan.
+            public void Inject(float ax, float ay, float bx, float by, float dt)
             {
-                Rectangle box = p.Box; int w = box.Width, h = box.Height;
-                if (p.Out.Length < w * h) p.Out = new uint[w * h];
-                const int B = 11;                                                    // jari-jari blur (2x kotak = mendekati gaussian)
-                int ew = w + B * 4, eh = h + B * 4, n = ew * eh;
-                if (_r.Length < n) { _r = new int[n]; _g = new int[n]; _b = new int[n]; _t = new int[n]; }
-                for (int y = 0; y < eh; y++)
+                if (gw == 0 || dt <= 0) return;
+                float dx = bx - ax, dy = by - ay, len = (float)Math.Sqrt(dx * dx + dy * dy); if (len < 0.5f) return;
+                float vx = dx / dt, vy = dy / dt, sp = (float)Math.Sqrt(vx * vx + vy * vy);
+                if (sp > MaxV) { vx *= MaxV / sp; vy *= MaxV / sp; }
+                int steps = Math.Min(40, Math.Max(1, (int)Math.Ceiling(len / 10f)));
+                for (int i = 1; i <= steps; i++)
                 {
-                    int py = box.Top - B * 2 + y - by; if (py < 0) py = 0; else if (py >= bh) py = bh - 1;
-                    for (int x = 0; x < ew; x++)
+                    float px = ax + dx * i / steps, py = ay + dy * i / steps;
+                    float cx = (px - ox) / G, cy = (py - oy) / G, r = Hand / G, r2 = r * r;
+                    int a0 = Math.Max(2, (int)(cx - r)), a1 = Math.Min(gw - 3, (int)(cx + r) + 1), b0 = Math.Max(2, (int)(cy - r)), b1 = Math.Min(gh - 3, (int)(cy + r) + 1);
+                    for (int y = b0; y <= b1; y++)
+                        for (int x = a0; x <= a1; x++)
+                        {
+                            float q = ((x - cx) * (x - cx) + (y - cy) * (y - cy)) / r2; if (q >= 1) continue;
+                            float wgt = (1 - q); wgt *= wgt * 0.45f;
+                            int k = y * gw + x; U[k] += (vx - U[k]) * wgt; V[k] += (vy - V[k]) * wgt;
+                        }
+                    if (a1 >= a0 && b1 >= b0)
                     {
-                        int px = box.Left - B * 2 + x - bx; if (px < 0) px = 0; else if (px >= bw) px = bw - 1;
-                        uint c = bg[py * bw + px]; int i = y * ew + x;
-                        _r[i] = (int)(c >> 16) & 255; _g[i] = (int)(c >> 8) & 255; _b[i] = (int)c & 255;
+                        if (x1 < x0) { x0 = a0; x1 = a1; y0 = b0; y1 = b1; }
+                        else { x0 = Math.Min(x0, a0); x1 = Math.Max(x1, a1); y0 = Math.Min(y0, b0); y1 = Math.Max(y1, b1); }
                     }
                 }
-                for (int k = 0; k < 2; k++) { BlurH(_r, ew, eh, B); BlurV(_r, ew, eh, B); BlurH(_g, ew, eh, B); BlurV(_g, ew, eh, B); BlurH(_b, ew, eh, B); BlurV(_b, ew, eh, B); }
+            }
 
-                float ro = Rad;
-                fixed (uint* o0 = p.Out) fixed (uint* b0 = bg)
+            public void Step(float dt)
+            {
+                T += dt;
+                if (x1 < x0 || dt <= 0) return;
+                int ax = Math.Max(2, x0 - 3), bx = Math.Min(gw - 3, x1 + 3), ay = Math.Max(2, y0 - 3), by = Math.Min(gh - 3, y1 + 3);
+                for (int y = ay - 1; y <= by + 1; y++) for (int x = ax - 1; x <= bx + 1; x++) { int k = y * gw + x; U0[k] = U[k]; V0[k] = V[k]; P[k] = 0; }
+                float s = dt / G;
+                // 1) adveksi: air membawa dirinya sendiri
+                for (int y = ay; y <= by; y++)
+                    for (int x = ax; x <= bx; x++)
+                    {
+                        int k = y * gw + x;
+                        float px = x - U0[k] * s, py = y - V0[k] * s;
+                        if (px < ax - 1) px = ax - 1; else if (px > bx + 0.999f) px = bx + 0.999f;
+                        if (py < ay - 1) py = ay - 1; else if (py > by + 0.999f) py = by + 0.999f;
+                        int ix = (int)Math.Floor(px), iy = (int)Math.Floor(py); float fx = px - ix, fy = py - iy; int j = iy * gw + ix;
+                        U[k] = (U0[j] * (1 - fx) + U0[j + 1] * fx) * (1 - fy) + (U0[j + gw] * (1 - fx) + U0[j + gw + 1] * fx) * fy;
+                        V[k] = (V0[j] * (1 - fx) + V0[j + 1] * fx) * (1 - fy) + (V0[j + gw] * (1 - fx) + V0[j + gw + 1] * fx) * fy;
+                    }
+                // 2) tak-mampat: air yang terdorong harus mengalir memutar -> pusaran di samping/belakang tangan
+                for (int y = ay; y <= by; y++) for (int x = ax; x <= bx; x++) { int k = y * gw + x; Dv[k] = -0.5f * (U[k + 1] - U[k - 1] + V[k + gw] - V[k - gw]); }
+                for (int it = 0; it < 14; it++)
+                    for (int y = ay; y <= by; y++) for (int x = ax; x <= bx; x++) { int k = y * gw + x; P[k] = (Dv[k] + P[k - 1] + P[k + 1] + P[k - gw] + P[k + gw]) * 0.25f; }
+                // 3) redam (air kembali tenang) + kotak aktif baru
+                float f = (float)Math.Exp(-dt * 1.5f);
+                int nx0 = int.MaxValue, nx1 = -1, ny0 = int.MaxValue, ny1 = -1;
+                for (int y = ay; y <= by; y++)
+                    for (int x = ax; x <= bx; x++)
+                    {
+                        int k = y * gw + x;
+                        float u = (U[k] - 0.5f * (P[k + 1] - P[k - 1])) * f, v = (V[k] - 0.5f * (P[k + gw] - P[k - gw])) * f;
+                        if (u * u + v * v < 400f) { u = 0; v = 0; }          // < 20 px/dtk: air sudah tenang
+                        U[k] = u; V[k] = v;
+                        if (u != 0 || v != 0) { if (x < nx0) nx0 = x; if (x > nx1) nx1 = x; if (y < ny0) ny0 = y; if (y > ny1) ny1 = y; }
+                    }
+                if (nx1 < 0) { x0 = y0 = 1; x1 = y1 = 0; return; }
+                x0 = nx0; x1 = nx1; y0 = ny0; y1 = ny1;
+            }
+
+            public Rectangle Bounds()
+            {
+                if (x1 < x0) return Rectangle.Empty;
+                return Rectangle.FromLTRB(ox + (x0 - 2) * G, oy + (y0 - 2) * G, ox + (x1 + 3) * G, oy + (y1 + 3) * G);
+            }
+
+            // geseran tampilan per sel = arus x Shift + goyangan halus sebanding kecepatan; bayangan tipis dari mampat/regang geseran
+            private void Offsets()
+            {
+                for (int y = cy0; y <= cy1; y++) for (int x = cx0; x <= cx1; x++) { int k = y * gw + x; OX[k] = 0; OY[k] = 0; SH[k] = 0; }
+                if (x1 < x0) { cx0 = cy0 = 1; cx1 = cy1 = 0; return; }
+                cx0 = Math.Max(1, x0 - 1); cx1 = Math.Min(gw - 2, x1 + 1); cy0 = Math.Max(1, y0 - 1); cy1 = Math.Min(gh - 2, y1 + 1);
+                for (int y = cy0; y <= cy1; y++)
+                    for (int x = cx0; x <= cx1; x++)
+                    {
+                        int k = y * gw + x; float u = U[k], v = V[k]; if (u == 0 && v == 0) continue;
+                        float sp = (float)Math.Sqrt(u * u + v * v), e = (sp - 20f) / 140f; if (e > 1) e = 1; else if (e < 0) e = 0;
+                        e = e * e * (3 - 2 * e);                                       // masuk/keluar halus, tanpa tepi
+                        OX[k] = u * Shift * e; OY[k] = v * Shift * e;
+                    }
+                for (int y = cy0; y <= cy1; y++)
+                    for (int x = cx0; x <= cx1; x++) { int k = y * gw + x; SH[k] = -(OX[k + 1] - OX[k - 1] + OY[k + gw] - OY[k - gw]) / (2f * G); }
+            }
+
+            public void Compose(Painter p, uint[] bg, int bw, int bh, int bx, int by)
+            {
+                Offsets();
+                Rectangle box = p.Box; int w = box.Width, h = box.Height;
+                if (p.Out.Length < w * h) p.Out = new uint[w * h];
+                fixed (uint* o0 = p.Out) fixed (uint* b0 = bg) fixed (float* gx0 = OX) fixed (float* gy0 = OY) fixed (float* sh0 = SH)
                 {
                     for (int y = 0; y < h; y++)
                     {
-                        int sy = box.Top + y, py0 = sy - by; if (py0 < 0) py0 = 0; else if (py0 >= bh) py0 = bh - 1;
-                        float dy = sy + 0.5f - Y, dy2 = dy * dy;
-                        uint* o = o0 + y * w; uint* brow = b0 + py0 * bw;
-                        int er = (y + B * 2) * ew + B * 2;
+                        int sy = box.Top + y; float fgy = (sy - oy) / (float)G; int cy = (int)Math.Floor(fgy); float fy = fgy - cy;
+                        bool rowIn = cy >= 0 && cy < gh - 1;
+                        uint* o = o0 + y * w;
+                        int py0 = sy - by; if (py0 < 0) py0 = 0; else if (py0 >= bh) py0 = bh - 1;
+                        uint* brow = b0 + py0 * bw;
                         for (int x = 0; x < w; x++)
                         {
-                            int sx = box.Left + x, px0 = sx - bx; if (px0 < 0) px0 = 0; else if (px0 >= bw) px0 = bw - 1;
-                            uint c = brow[px0];
-                            float dx = sx + 0.5f - X, q = (dx * dx + dy2) / (ro * ro);
-                            if (q >= 1f || A <= 0) { o[x] = c | 0xFF000000u; continue; }
-                            // bobot blur: penuh di tengah, memudar sangat halus ke tepi (smoothstep), tanpa garis lingkaran
-                            float k = 1f - q; k = k * k * (3f - 2f * k) * A;
-                            float r0 = (c >> 16) & 255, g0 = (c >> 8) & 255, b0c = c & 255;
-                            int ei = er + x;
-                            float fr = _r[ei], fg = _g[ei], fb = _b[ei];
-                            const float milk = 0.10f;                                         // sentuhan kaca buram yang sangat tipis
-                            fr += (255 - fr) * milk; fg += (255 - fg) * milk; fb += (255 - fb) * milk;
-                            float r = r0 + (fr - r0) * k, g = g0 + (fg - g0) * k, b = b0c + (fb - b0c) * k;
+                            int sx = box.Left + x, px0 = sx - bx;
+                            float dx = 0, dy = 0, sh = 0;
+                            if (rowIn)
+                            {
+                                float fgx = (sx - ox) / (float)G; int cx = (int)Math.Floor(fgx);
+                                if (cx >= 0 && cx < gw - 1)
+                                {
+                                    int i = cy * gw + cx; float ax = fgx - cx;
+                                    float t0 = gx0[i] + (gx0[i + 1] - gx0[i]) * ax, t1 = gx0[i + gw] + (gx0[i + gw + 1] - gx0[i + gw]) * ax; dx = t0 + (t1 - t0) * fy;
+                                    t0 = gy0[i] + (gy0[i + 1] - gy0[i]) * ax; t1 = gy0[i + gw] + (gy0[i + gw + 1] - gy0[i + gw]) * ax; dy = t0 + (t1 - t0) * fy;
+                                    if (dx != 0 || dy != 0) { t0 = sh0[i] + (sh0[i + 1] - sh0[i]) * ax; t1 = sh0[i + gw] + (sh0[i + gw + 1] - sh0[i + gw]) * ax; sh = t0 + (t1 - t0) * fy; }
+                                }
+                            }
+                            if (dx == 0 && dy == 0)
+                            {
+                                int qx = px0 < 0 ? 0 : px0 >= bw ? bw - 1 : px0;
+                                o[x] = brow[qx] | 0xFF000000u; continue;
+                            }
+                            float fx = px0 - dx, fy2 = py0 - dy;
+                            if (fx < 0) fx = 0; else if (fx > bw - 1.001f) fx = bw - 1.001f;
+                            if (fy2 < 0) fy2 = 0; else if (fy2 > bh - 1.001f) fy2 = bh - 1.001f;
+                            int ix = (int)fx, iy = (int)fy2; int bxa = (int)((fx - ix) * 256), bya = (int)((fy2 - iy) * 256);
+                            int ix1 = ix + 1 < bw ? ix + 1 : ix, iy1 = iy + 1 < bh ? iy + 1 : iy;
+                            uint c00 = b0[iy * bw + ix], c10 = b0[iy * bw + ix1], c01 = b0[iy1 * bw + ix], c11 = b0[iy1 * bw + ix1];
+                            int r = Painter.Lerp2((int)(c00 >> 16) & 255, (int)(c10 >> 16) & 255, (int)(c01 >> 16) & 255, (int)(c11 >> 16) & 255, bxa, bya);
+                            int g = Painter.Lerp2((int)(c00 >> 8) & 255, (int)(c10 >> 8) & 255, (int)(c01 >> 8) & 255, (int)(c11 >> 8) & 255, bxa, bya);
+                            int b = Painter.Lerp2((int)c00 & 255, (int)c10 & 255, (int)c01 & 255, (int)c11 & 255, bxa, bya);
+                            float t = sh * 0.5f; if (t > 0.06f) t = 0.06f; else if (t < -0.05f) t = -0.05f;   // cahaya lewat air: memampat sedikit terang
+                            if (t > 0) { r += (int)((255 - r) * t); g += (int)((255 - g) * t); b += (int)((255 - b) * t); }
+                            else { float k = 1 + t; r = (int)(r * k); g = (int)(g * k); b = (int)(b * k); }
                             o[x] = 0xFF000000u | (uint)r << 16 | (uint)g << 8 | (uint)b;
                         }
                     }
                 }
             }
 
-            // blur kotak satu arah dengan jumlah berjalan (sekali lewat per baris/kolom)
-            private int[] _line = new int[0];
-            private void BlurH(int[] a, int w, int h, int r)
-            {
-                if (_line.Length < Math.Max(w, h)) _line = new int[Math.Max(w, h)];
-                int d = r * 2 + 1;
-                for (int y = 0; y < h; y++)
-                {
-                    int o = y * w, sum = 0;
-                    for (int x = -r; x <= r; x++) sum += a[o + Math.Max(0, Math.Min(w - 1, x))];
-                    for (int x = 0; x < w; x++)
-                    {
-                        _line[x] = sum / d;
-                        sum += a[o + Math.Min(w - 1, x + r + 1)] - a[o + Math.Max(0, x - r)];
-                    }
-                    Array.Copy(_line, 0, a, o, w);
-                }
-            }
-            private void BlurV(int[] a, int w, int h, int r)
-            {
-                if (_line.Length < Math.Max(w, h)) _line = new int[Math.Max(w, h)];
-                int d = r * 2 + 1;
-                for (int x = 0; x < w; x++)
-                {
-                    int sum = 0;
-                    for (int y = -r; y <= r; y++) sum += a[Math.Max(0, Math.Min(h - 1, y)) * w + x];
-                    for (int y = 0; y < h; y++)
-                    {
-                        _line[y] = sum / d;
-                        sum += a[Math.Min(h - 1, y + r + 1) * w + x] - a[Math.Max(0, y - r) * w + x];
-                    }
-                    for (int y = 0; y < h; y++) a[y * w + x] = _line[y];
-                }
-            }
-
-            // uji: cahaya di kanvas
+            // uji: tangan menyapu di kanvas 900x500
             public static void Snapshot(string dir, uint[] bg, uint[] plain, int W, int H)
             {
-                Glow gl = new Glow(); gl.X = 430; gl.Y = 240; gl.A = 1; gl.T = 0.7f;
+                Flow fl = new Flow(); fl.Ensure(new Rectangle(0, 0, W, H));
+                float lx = 150, ly = 260, dt = 1f / 60;
+                for (int i = 1; i <= 45; i++) { float nx = 150 + i * 12, ny = 260 + (float)Math.Sin(i * 0.12) * 60; fl.Inject(lx, ly, nx, ny, dt); fl.Step(dt); lx = nx; ly = ny; }
+                for (int i = 0; i < 12; i++) fl.Step(dt);
                 Painter p = new Painter(); p.Box = new Rectangle(0, 0, W, H);
                 Stopwatch sw = Stopwatch.StartNew();
-                for (int i = 0; i < 20; i++) gl.Compose(p, bg, W, H, 0, 0);
-                Log.Write("cahaya: " + (sw.Elapsed.TotalMilliseconds / 20).ToString("0.00") + " ms/frame (900x500)");
-                Save(p.Out, W, H, Path.Combine(dir, "glow.png"));
-                gl.Compose(p, plain, W, H, 0, 0); Save(p.Out, W, H, Path.Combine(dir, "glow-polos.png"));
+                for (int i = 0; i < 10; i++) fl.Compose(p, bg, W, H, 0, 0);
+                Rectangle bb = fl.Bounds();
+                Log.Write("arus: " + (sw.Elapsed.TotalMilliseconds / 10).ToString("0.00") + " ms/frame (900x500), area " + bb.Width + "x" + bb.Height);
+                Save(p.Out, W, H, Path.Combine(dir, "arus.png"));
+                fl.Compose(p, plain, W, H, 0, 0); Save(p.Out, W, H, Path.Combine(dir, "arus-polos.png"));
+                sw = Stopwatch.StartNew(); for (int i = 0; i < 20; i++) fl.Step(dt);
+                Log.Write("arus: langkah simulasi " + (sw.Elapsed.TotalMilliseconds / 20).ToString("0.00") + " ms");
             }
             private static void Save(uint[] px, int W, int H, string path)
             {
@@ -290,7 +360,7 @@ namespace LiquidMac
             }
             uint[] plain = new uint[W * H];
             for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { float k = (x / (float)W) * 0.4f + (y / (float)H) * 0.6f; plain[y * W + x] = (uint)((int)(70 - 50 * k) << 16 | (int)(40 - 25 * k) << 8 | (int)(120 - 80 * k)); }
-            Glow.Snapshot(dir, bg, plain, W, H);
+            Flow.Snapshot(dir, bg, plain, W, H);
         }
         private static int[] ToInt(uint[] a, int off, int n) { int[] r = new int[n]; Buffer.BlockCopy(a, off * 4, r, 0, n * 4); return r; }
         private const float Life = 2.2f;
@@ -345,7 +415,7 @@ namespace LiquidMac
         {
             if (Program.SnapshotDir != null || (_th != null && _th.IsAlive && !_quit)) return;
             Stop();
-            _style = Settings.GetS("WallRippleStyle", "riak");          // dibaca di thread UI, bukan di thread riak
+            _style = Norm(Settings.GetS("WallRippleStyle", "riak"));          // dibaca di thread UI, bukan di thread riak
             _quit = false;
             _th = new Thread(Loop); _th.IsBackground = true; _th.Priority = ThreadPriority.BelowNormal; _th.Name = "WallRipple";
             _th.SetApartmentState(ApartmentState.STA); _th.Start();
@@ -387,7 +457,7 @@ namespace LiquidMac
         {
             Host w = new Host(); IntPtr parent = IntPtr.Zero, def = IntPtr.Zero;
             Drop[] drops = new Drop[16]; int n = 0;
-            Painter p = new Painter(); w.P = p; Glow gl = new Glow(); bool glow = Style == "cahaya";
+            Painter p = new Painter(); w.P = p; Flow fl = new Flow(); bool flow = Style == "arus";
             bool shown = false; Rectangle lastBox = Rectangle.Empty; PT testPt = new PT(), testPt2 = new PT(); long testUntil = 0, deskSince = -1;
             PT last = new PT(); bool have = false; float travel = 0; long lastSpawn = 0, lastMove = 0; bool wasDown = false;
             System.Windows.Forms.Timer tm = new System.Windows.Forms.Timer(); tm.Interval = 40;
@@ -408,7 +478,7 @@ namespace LiquidMac
                             if (!Attach(w, out parent, out def)) return;
                         }
                         KeepPlace(w.Handle, parent, def);
-                        bool ng = Style == "cahaya"; if (ng != glow) { glow = ng; n = 0; gl.A = 0; }      // ganti gaya: bersihkan efek lama
+                        bool ng = Style == "arus"; if (ng != flow) { flow = ng; n = 0; fl.Clear(); }      // ganti gaya: bersihkan efek lama
                         string tf = Path.Combine(Log.Dir, "ripple-test");                 // uji: berkas berisi "x y [x2 y2]" -> kursor semu 4 dtk
                         if (File.Exists(tf))
                         {
@@ -426,7 +496,7 @@ namespace LiquidMac
                     if (ms < testUntil) { float k = Math.Min(1f, (4000 - (testUntil - ms)) / 1500f); c.X = testPt.X + (int)((testPt2.X - testPt.X) * k); c.Y = testPt.Y + (int)((testPt2.Y - testPt.Y) * k); ok = true; desk = true; }   // "x y [x2 y2]": kursor semu bergerak 1,5 dtk
                     if (desk) { if (deskSince < 0) deskSince = ms; } else deskSince = -1;
                     bool act = desk && ms - deskSince >= 3000;                              // efek baru muncul setelah kursor 3 dtk di wallpaper
-                    if (glow) { if (have && (c.X != last.X || c.Y != last.Y)) lastMove = ms; }
+                    if (flow) { if (act) { fl.Ensure(SystemInformation.VirtualScreen); if (have && (c.X != last.X || c.Y != last.Y)) { fl.Inject(last.X, last.Y, c.X, c.Y, Math.Max(dt, 0.008f)); lastMove = ms; } } }
                     else if (act)
                     {
                         if (have)
@@ -445,9 +515,9 @@ namespace LiquidMac
                     for (int i = 0; i < n; i++) { drops[i].Age += dt; if (drops[i].Age < drops[i].Life) drops[j++] = drops[i]; }
                     for (int i = j; i < n; i++) drops[i] = null;
                     n = j;
-                    if (glow) gl.Update(act, c.X, c.Y, dt);
-                    bool alive = glow ? !gl.Empty : n > 0;
-                    int iv = alive || !lastBox.IsEmpty ? (glow && ms - lastMove > 400 && gl.A > 0.98f ? 33 : 16) : 40;
+                    if (flow) fl.Step(dt);
+                    bool alive = flow ? !fl.Empty : n > 0;
+                    int iv = alive || !lastBox.IsEmpty ? (flow && ms - lastMove > 400 ? 33 : 16) : 40;
                     if (tm.Interval != iv) tm.Interval = iv;
                     if (!alive && lastBox.IsEmpty)
                     {
@@ -458,7 +528,7 @@ namespace LiquidMac
                     // --- gambar: kotak = riak sekarang + kotak sebelumnya (bekasnya ikut dibersihkan dalam satu gambar) ---
                     Rectangle vs = SystemInformation.VirtualScreen;
                     Rectangle nb = Rectangle.Empty;
-                    if (glow) nb = gl.Bounds();
+                    if (flow) nb = fl.Bounds();
                     else for (int i = 0; i < n; i++) nb = nb.IsEmpty ? Painter.Bounds(drops[i]) : Rectangle.Union(nb, Painter.Bounds(drops[i]));
                     nb = alive ? Rectangle.Intersect(nb, vs) : Rectangle.Empty;
                     Rectangle box = lastBox.IsEmpty ? nb : nb.IsEmpty ? lastBox : Rectangle.Union(nb, lastBox);
@@ -466,7 +536,7 @@ namespace LiquidMac
                     uint[] bg; int bw, bh, bx, by; bool live;
                     if (!Background(ms, out bg, out bw, out bh, out bx, out by, out live)) return;
                     p.Box = box;
-                    if (glow) gl.Compose(p, bg, bw, bh, bx, by); else { p.Field(drops, n); p.Compose(bg, bw, bh, bx, by); }
+                    if (flow) fl.Compose(p, bg, bw, bh, bx, by); else { p.Field(drops, n); p.Compose(bg, bw, bh, bx, by); }
                     if (live)
                     {
                         // di atas wallpaper bergerak: gambar langsung ke jendelanya, tanpa jendela sendiri -> tidak ada kotak

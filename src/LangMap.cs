@@ -595,6 +595,10 @@ namespace LiquidMac
             m["Wallpaper alam tenang"] = "Calm nature wallpapers";
             m["Wallpaper bergerak"] = "Animated wallpaper";
             m["Riak air di wallpaper"] = "Water ripples on the wallpaper";
+            m["Gaya efek wallpaper"] = "Wallpaper effect style";
+            m["Riak air: gelombang menyebar dari kursor. Cahaya berpendar: cahaya lembut mengikuti kursor dan menerangi warna wallpaper di bawahnya."] = "Water ripples: waves spread from the pointer. Glow: a soft light follows the pointer and lights up the wallpaper colors beneath it.";
+            m["Riak air"] = "Water ripples";
+            m["Cahaya berpendar"] = "Glow";
             m["Kursor yang melintas di wallpaper meninggalkan riak halus seperti menyentuh air; klik di desktop membuat riak lebih besar. Ringan: hanya bekerja saat kursor di desktop."] = "Moving the pointer over the wallpaper leaves soft ripples, like touching water; clicking the desktop makes a bigger ripple. Lightweight: only runs while the pointer is on the desktop.";
             m["Gradasi yang mengalir pelan di balik ikon desktop; jeda sendiri saat desktop tertutup atau laptop berat. Wallpaper asli kembali saat dimatikan."] = "A slow-flowing gradient behind the desktop icons; pauses when the desktop is covered or the PC is busy. Your own wallpaper returns when off.";
             m["Samudra"] = "Ocean";

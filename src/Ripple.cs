@@ -24,6 +24,12 @@ namespace LiquidMac
         public static bool Enabled { get { return Settings.Get("WallRipple", false); } }
         public static IntPtr Hwnd;                       // dibaca LiveWall agar tidak berebut urutan z
 
+        // Gaya: "riak" (gelombang air) atau "cahaya" (cahaya berpendar). Disimpan di WallRippleStyle; dibaca thread riak lewat _style.
+        public static readonly string[] Styles = new string[] { "riak", "cahaya" };
+        private static volatile string _style;
+        public static string Style { get { string v = _style; if (v == null) _style = v = Settings.GetS("WallRippleStyle", "riak"); return v; } }
+        public static void SetStyle(string k) { Settings.SetS("WallRippleStyle", k); _style = k; }
+
         private sealed class Drop { public float X, Y, Max, Life, Amp, Age; public Drop(float x, float y, float max, float life, float amp) { X = x; Y = y; Max = max; Life = life; Amp = amp; } }
 
         // ---------- penggambar (tanpa jendela, dipakai juga untuk uji) ----------
@@ -125,10 +131,82 @@ namespace LiquidMac
                 }
             }
 
-            private static int Lerp2(int a, int b, int c, int d, int ax, int ay)
+            internal static int Lerp2(int a, int b, int c, int d, int ax, int ay)
             {
                 int top = a + (((b - a) * ax) >> 8), bot = c + (((d - c) * ax) >> 8);
                 return top + (((bot - top) * ay) >> 8);
+            }
+        }
+
+
+        // ---------- CAHAYA BERPENDAR: cahaya lembut mengikuti kursor dan menerangi warna wallpaper di bawahnya ----------
+        private sealed unsafe class Glow
+        {
+            public const float Rad = 150f;
+            public float X, Y, A, T;                                       // posisi (meluncur lembut), kekuatan 0..1, waktu
+
+            public void Update(bool act, float cx, float cy, float dt)
+            {
+                if (act) { if (A < 0.02f) { X = cx; Y = cy; } float f = 1f - (float)Math.Exp(-dt * 10f); X += (cx - X) * f; Y += (cy - Y) * f; }
+                A += ((act ? 1f : 0f) - A) * (1f - (float)Math.Exp(-dt * 3f));   // menyala / padam perlahan
+                if (!act && A < 0.01f) A = 0;
+                T += dt;
+            }
+            public bool Empty { get { return A <= 0; } }
+            public Rectangle Bounds() { int e = (int)Rad + 2; return new Rectangle((int)X - e, (int)Y - e, e * 2, e * 2); }
+
+            // Warna cahaya diambil dari wallpaper itu sendiri (dicerahkan), jadi menyatu dengan wallpaper apa pun.
+            public void Compose(Painter p, uint[] bg, int bw, int bh, int bx, int by)
+            {
+                Rectangle box = p.Box; int w = box.Width, h = box.Height;
+                if (p.Out.Length < w * h) p.Out = new uint[w * h];
+                float r2 = Rad * Rad, pulse = A * (0.88f + 0.12f * (float)Math.Sin(T * 2.2));   // berpendar pelan
+                fixed (uint* o0 = p.Out) fixed (uint* b0 = bg)
+                {
+                    for (int y = 0; y < h; y++)
+                    {
+                        int sy = box.Top + y, py0 = sy - by; if (py0 < 0) py0 = 0; else if (py0 >= bh) py0 = bh - 1;
+                        float dy = sy + 0.5f - Y, dy2 = dy * dy;
+                        uint* o = o0 + y * w; uint* brow = b0 + py0 * bw;
+                        for (int x = 0; x < w; x++)
+                        {
+                            int sx = box.Left + x, px0 = sx - bx; if (px0 < 0) px0 = 0; else if (px0 >= bw) px0 = bw - 1;
+                            uint c = brow[px0];
+                            float dx = sx + 0.5f - X, q = (dx * dx + dy2) / r2;
+                            if (q >= 1f || pulse <= 0) { o[x] = c | 0xFF000000u; continue; }
+                            float wgt = 1 - q; wgt = wgt * wgt * pulse;                   // jatuh lembut ke tepi
+                            float core = 1 - q * 5f; core = core > 0 ? core * core * pulse * 0.10f : 0f;
+                            int r = (int)((c >> 16) & 255), g = (int)((c >> 8) & 255), b = (int)(c & 255);
+                            float lr = Math.Min(255f, r * 1.9f + 30), lg = Math.Min(255f, g * 1.9f + 30), lb = Math.Min(255f, b * 1.9f + 30);
+                            float k = wgt * 0.7f;
+                            float fr = r + (lr - r) * k, fg = g + (lg - g) * k, fb = b + (lb - b) * k;
+                            fr += (255 - fr) * core; fg += (255 - fg) * core; fb += (255 - fb) * core;
+                            o[x] = 0xFF000000u | (uint)fr << 16 | (uint)fg << 8 | (uint)fb;
+                        }
+                    }
+                }
+            }
+
+            // uji: cahaya di kanvas
+            public static void Snapshot(string dir, uint[] bg, uint[] plain, int W, int H)
+            {
+                Glow gl = new Glow(); gl.X = 450; gl.Y = 250; gl.A = 1; gl.T = 0.7f;
+                Painter p = new Painter(); p.Box = new Rectangle(0, 0, W, H);
+                Stopwatch sw = Stopwatch.StartNew();
+                for (int i = 0; i < 20; i++) gl.Compose(p, bg, W, H, 0, 0);
+                Log.Write("cahaya: " + (sw.Elapsed.TotalMilliseconds / 20).ToString("0.00") + " ms/frame (900x500)");
+                Save(p.Out, W, H, Path.Combine(dir, "glow.png"));
+                gl.Compose(p, plain, W, H, 0, 0); Save(p.Out, W, H, Path.Combine(dir, "glow-polos.png"));
+            }
+            private static void Save(uint[] px, int W, int H, string path)
+            {
+                using (Bitmap bm = new Bitmap(W, H, PixelFormat.Format32bppRgb))
+                {
+                    BitmapData bd = bm.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+                    for (int y = 0; y < H; y++) Marshal.Copy(ToInt(px, y * W, W), 0, bd.Scan0 + y * bd.Stride, W);
+                    bm.UnlockBits(bd);
+                    bm.Save(path, ImageFormat.Png);
+                }
             }
         }
 
@@ -157,6 +235,9 @@ namespace LiquidMac
                 bm.UnlockBits(bd);
                 bm.Save(Path.Combine(dir, "ripple.png"), ImageFormat.Png);
             }
+            uint[] plain = new uint[W * H];
+            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { float k = (x / (float)W) * 0.4f + (y / (float)H) * 0.6f; plain[y * W + x] = (uint)((int)(70 - 50 * k) << 16 | (int)(40 - 25 * k) << 8 | (int)(120 - 80 * k)); }
+            Glow.Snapshot(dir, bg, plain, W, H);
         }
         private static int[] ToInt(uint[] a, int off, int n) { int[] r = new int[n]; Buffer.BlockCopy(a, off * 4, r, 0, n * 4); return r; }
         private const float Life = 2.2f;
@@ -211,6 +292,7 @@ namespace LiquidMac
         {
             if (Program.SnapshotDir != null || (_th != null && _th.IsAlive && !_quit)) return;
             Stop();
+            _style = Settings.GetS("WallRippleStyle", "riak");          // dibaca di thread UI, bukan di thread riak
             _quit = false;
             _th = new Thread(Loop); _th.IsBackground = true; _th.Priority = ThreadPriority.BelowNormal; _th.Name = "WallRipple";
             _th.SetApartmentState(ApartmentState.STA); _th.Start();
@@ -252,8 +334,8 @@ namespace LiquidMac
         {
             Host w = new Host(); IntPtr parent = IntPtr.Zero, def = IntPtr.Zero;
             Drop[] drops = new Drop[16]; int n = 0;
-            Painter p = new Painter(); w.P = p;
-            bool shown = false; Rectangle lastBox = Rectangle.Empty; PT testPt = new PT(); long testUntil = 0, deskSince = -1;
+            Painter p = new Painter(); w.P = p; Glow gl = new Glow(); bool glow = Style == "cahaya";
+            bool shown = false; Rectangle lastBox = Rectangle.Empty; PT testPt = new PT(), testPt2 = new PT(); long testUntil = 0, deskSince = -1;
             PT last = new PT(); bool have = false; float travel = 0; long lastSpawn = 0, lastMove = 0; bool wasDown = false;
             System.Windows.Forms.Timer tm = new System.Windows.Forms.Timer(); tm.Interval = 40;
             Stopwatch clock = Stopwatch.StartNew(); double prev = 0; long nextCheck = 0;
@@ -273,10 +355,11 @@ namespace LiquidMac
                             if (!Attach(w, out parent, out def)) return;
                         }
                         KeepPlace(w.Handle, parent, def);
-                        string tf = Path.Combine(Log.Dir, "ripple-test");                 // uji: berkas berisi "x y" -> kursor semu di titik itu 4 dtk
+                        bool ng = Style == "cahaya"; if (ng != glow) { glow = ng; n = 0; gl.A = 0; }      // ganti gaya: bersihkan efek lama
+                        string tf = Path.Combine(Log.Dir, "ripple-test");                 // uji: berkas berisi "x y [x2 y2]" -> kursor semu 4 dtk
                         if (File.Exists(tf))
                         {
-                            try { string[] a = File.ReadAllText(tf).Trim().Split(' '); testPt.X = int.Parse(a[0]); testPt.Y = int.Parse(a[1]); testUntil = ms + 4000; deskSince = ms - 3000; } catch { }
+                            try { string[] a = File.ReadAllText(tf).Trim().Split(' '); testPt.X = int.Parse(a[0]); testPt.Y = int.Parse(a[1]); testPt2 = testPt; if (a.Length >= 4) { testPt2.X = int.Parse(a[2]); testPt2.Y = int.Parse(a[3]); } testUntil = ms + 4000; deskSince = ms - 3000; } catch { }
                             try { File.Delete(tf); } catch { }
                             Log.Write("riak uji di " + testPt.X + "," + testPt.Y);
                         }
@@ -287,10 +370,11 @@ namespace LiquidMac
                     PT c; bool ok = GetCursorPos(out c);
                     bool down = (GetAsyncKeyState(1) & 0x8000) != 0;
                     bool desk = ok && OnDesktop(c) && !(PerfGuard.Heavy && !PerfGuard.LowMem);   // jeda hanya saat CPU berat (riak hampir tanpa RAM)
-                    if (ms < testUntil) { c = testPt; ok = true; desk = true; }
+                    if (ms < testUntil) { float k = Math.Min(1f, (4000 - (testUntil - ms)) / 1500f); c.X = testPt.X + (int)((testPt2.X - testPt.X) * k); c.Y = testPt.Y + (int)((testPt2.Y - testPt.Y) * k); ok = true; desk = true; }   // "x y [x2 y2]": kursor semu bergerak 1,5 dtk
                     if (desk) { if (deskSince < 0) deskSince = ms; } else deskSince = -1;
                     bool act = desk && ms - deskSince >= 3000;                              // efek baru muncul setelah kursor 3 dtk di wallpaper
-                    if (act)
+                    if (glow) { if (have && (c.X != last.X || c.Y != last.Y)) lastMove = ms; }
+                    else if (act)
                     {
                         if (have)
                         {
@@ -308,9 +392,11 @@ namespace LiquidMac
                     for (int i = 0; i < n; i++) { drops[i].Age += dt; if (drops[i].Age < drops[i].Life) drops[j++] = drops[i]; }
                     for (int i = j; i < n; i++) drops[i] = null;
                     n = j;
-                    int iv = n > 0 || !lastBox.IsEmpty ? 16 : 40;
+                    if (glow) gl.Update(act, c.X, c.Y, dt);
+                    bool alive = glow ? !gl.Empty : n > 0;
+                    int iv = alive || !lastBox.IsEmpty ? (glow && ms - lastMove > 400 && gl.A > 0.98f ? 33 : 16) : 40;
                     if (tm.Interval != iv) tm.Interval = iv;
-                    if (n == 0 && lastBox.IsEmpty)
+                    if (!alive && lastBox.IsEmpty)
                     {
                         if (shown) { ShowWindow(w.Handle, 0); shown = false; }
                         return;
@@ -319,20 +405,22 @@ namespace LiquidMac
                     // --- gambar: kotak = riak sekarang + kotak sebelumnya (bekasnya ikut dibersihkan dalam satu gambar) ---
                     Rectangle vs = SystemInformation.VirtualScreen;
                     Rectangle nb = Rectangle.Empty;
-                    for (int i = 0; i < n; i++) nb = nb.IsEmpty ? Painter.Bounds(drops[i]) : Rectangle.Union(nb, Painter.Bounds(drops[i]));
-                    nb = n > 0 ? Rectangle.Intersect(nb, vs) : Rectangle.Empty;
+                    if (glow) nb = gl.Bounds();
+                    else for (int i = 0; i < n; i++) nb = nb.IsEmpty ? Painter.Bounds(drops[i]) : Rectangle.Union(nb, Painter.Bounds(drops[i]));
+                    nb = alive ? Rectangle.Intersect(nb, vs) : Rectangle.Empty;
                     Rectangle box = lastBox.IsEmpty ? nb : nb.IsEmpty ? lastBox : Rectangle.Union(nb, lastBox);
                     if (box.Width <= 0 || box.Height <= 0) { lastBox = Rectangle.Empty; LiveWall.RippleBox(Rectangle.Empty); return; }
                     uint[] bg; int bw, bh, bx, by; bool live;
                     if (!Background(ms, out bg, out bw, out bh, out bx, out by, out live)) return;
-                    p.Box = box; p.Field(drops, n); p.Compose(bg, bw, bh, bx, by);
+                    p.Box = box;
+                    if (glow) gl.Compose(p, bg, bw, bh, bx, by); else { p.Field(drops, n); p.Compose(bg, bw, bh, bx, by); }
                     if (live)
                     {
                         // di atas wallpaper bergerak: gambar langsung ke jendelanya, tanpa jendela sendiri -> tidak ada kotak
                         if (shown) { ShowWindow(w.Handle, 0); shown = false; }
                         IntPtr lw = LiveWall.HostHandle;
                         PT pos = new PT(); pos.X = box.X; pos.Y = box.Y; ScreenToClient(lw, ref pos);
-                        LiveWall.RippleBox(n > 0 ? new Rectangle(pos.X, pos.Y, box.Width, box.Height) : Rectangle.Empty);
+                        LiveWall.RippleBox(alive ? new Rectangle(pos.X, pos.Y, box.Width, box.Height) : Rectangle.Empty);
                         BlitTo(lw, pos.X, pos.Y, p, box.Width, box.Height);
                     }
                     else
@@ -343,7 +431,7 @@ namespace LiquidMac
                         SetWindowPos(w.Handle, IntPtr.Zero, pos.X, pos.Y, box.Width, box.Height, 0x0004 | 0x0010 | 0x0008);   // tanpa z, aktivasi, redraw
                         w.Blit();
                         if (!shown) { ShowWindow(w.Handle, 8); shown = true; w.Blit(); }   // SW_SHOWNA
-                        if (n == 0) { ShowWindow(w.Handle, 0); shown = false; }
+                        if (!alive) { ShowWindow(w.Handle, 0); shown = false; }
                     }
                     lastBox = nb;
                 }

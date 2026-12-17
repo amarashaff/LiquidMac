@@ -29,6 +29,9 @@ namespace LiquidMac
         {
             public int BW; public uint* Bits; public float[] Acc = new float[0];
             public Rectangle Box;
+            public float AX, AY, AA, AT;                                   // lingkaran air di sekitar kursor: posisi, kekuatan 0..1, waktu
+            public const float AR = 62f;
+            public Rectangle AuraBounds() { int e = (int)(AR + 26); return new Rectangle((int)AX - e, (int)AY - e, e * 2, e * 2); }
 
             public static Rectangle Bounds(Drop d)
             {
@@ -52,6 +55,7 @@ namespace LiquidMac
                     float r2 = (4f + d.Max * ease) * 0.62f - 6f;
                     if (r2 > 3) Ring(d, r2, 5f + 6f * a, env * 0.7f);
                 }
+                if (AA > 0.01f) Aura();
                 fixed (float* acc = Acc)
                 {
                     for (int y = 0; y < h; y++)
@@ -67,6 +71,34 @@ namespace LiquidMac
                             }
                             else if (v < -0.004f) o[x] = (uint)Math.Min(255f, -v * 150f) << 24;      // lembah gelap tipis
                             else o[x] = 0;
+                        }
+                    }
+                }
+            }
+
+            // Lensa air yang mengikuti kursor: cahaya lembut di tengah + tepi bergelombang (kilau di luar, bayangan di dalam).
+            private void Aura()
+            {
+                float ro = AR + 22, ro2 = ro * ro;
+                int x0 = Math.Max(Box.Left, (int)(AX - ro)), x1 = Math.Min(Box.Right, (int)(AX + ro) + 1);
+                int y0 = Math.Max(Box.Top, (int)(AY - ro)), y1 = Math.Min(Box.Bottom, (int)(AY + ro) + 1);
+                int w = Box.Width;
+                fixed (float* acc = Acc)
+                {
+                    for (int y = y0; y < y1; y++)
+                    {
+                        float dy = y + 0.5f - AY, dy2 = dy * dy; if (dy2 > ro2) continue;
+                        float* row = acc + (y - Box.Top) * w - Box.Left;
+                        for (int x = x0; x < x1; x++)
+                        {
+                            float dx = x + 0.5f - AX, q = dx * dx + dy2; if (q > ro2) continue;
+                            float dist = (float)Math.Sqrt(q);
+                            float ang = (float)Math.Atan2(dy, dx);
+                            float r = AR + 4f * (float)Math.Sin(ang * 3 + AT * 2.6f) + 3f * (float)Math.Sin(ang * 5 - AT * 3.4f);   // tepi bergoyang
+                            float v = 0;
+                            float k = dist / r; if (k < 1) { float m = 1 - k * k; v += 0.32f * m * m; }                         // cahaya tengah
+                            float sr = (dist - r) / 7f; if (sr > -2 && sr < 2) { float hs = sr * 0.5f; v += (float)Math.Sin(sr * 1.5707963f) * (1 - hs * hs) * 1.1f; }
+                            row[x] += v * AA;
                         }
                     }
                 }
@@ -104,7 +136,7 @@ namespace LiquidMac
             int W = 900, H = 500;
             Drop[] ds = new Drop[] { new Drop(150, 250, 46, 0.9f, 0.8f), new Drop(330, 250, 72, 1.4f, 1f), new Drop(560, 250, 110, 1.6f, 1.2f), new Drop(780, 250, 46, 0.9f, 0.8f) };
             ds[0].Age = 0.25f; ds[1].Age = 0.5f; ds[2].Age = 0.55f; ds[3].Age = 0.6f;
-            Painter p = new Painter(); p.Box = new Rectangle(0, 0, W, H); p.BW = W;
+            Painter p = new Painter(); p.Box = new Rectangle(0, 0, W, H); p.BW = W; p.AX = 560; p.AY = 250; p.AA = 1; p.AT = 0.7f;
             uint[] buf = new uint[W * H];
             Stopwatch sw = Stopwatch.StartNew();
             fixed (uint* b = buf) { p.Bits = b; for (int i = 0; i < 20; i++) p.Draw(ds, ds.Length); }
@@ -191,28 +223,31 @@ namespace LiquidMac
                             float mv = (float)Math.Sqrt((c.X - last.X) * (float)(c.X - last.X) + (c.Y - last.Y) * (float)(c.Y - last.Y));
                             if (mv > 0.5f) { travel += mv; lastMove = ms; restDue = true; }
                         }
-                        if (travel >= 34 && ms - lastSpawn >= 70) { Add(drops, ref n, new Drop(c.X, c.Y, 46, 0.9f, 0.8f)); travel = 0; lastSpawn = ms; }
-                        else if (restDue && ms - lastMove >= 320) { Add(drops, ref n, new Drop(c.X, c.Y, 72, 1.4f, 1f)); restDue = false; travel = 0; lastSpawn = ms; }
+                        if (travel >= 22 && ms - lastSpawn >= 50) { Add(drops, ref n, new Drop(c.X, c.Y, 60, 1.0f, 1f)); travel = 0; lastSpawn = ms; }
+                        else if (ms - lastMove >= 320 && ms - lastSpawn >= 1000) { Add(drops, ref n, new Drop(c.X, c.Y, 80, 1.4f, 1.1f)); travel = 0; lastSpawn = ms; }   // diam: tetes berulang
                         if (down && !wasDown) { Add(drops, ref n, new Drop(c.X, c.Y, 110, 1.6f, 1.2f)); restDue = false; lastSpawn = ms; }
                     }
                     else { travel = 0; restDue = false; }
                     last = c; have = ok; wasDown = down;
+                    float tgt = desk ? 1f : 0f; p.AA += (tgt - p.AA) * Math.Min(1f, dt * 7f);
+                    if (desk) { if (p.AA < 0.02f) { p.AX = c.X; p.AY = c.Y; } float f = Math.Min(1f, dt * 16f); p.AX += (c.X - p.AX) * f; p.AY += (c.Y - p.AY) * f; }
+                    p.AT += dt; bool aura = p.AA > 0.01f;
 
                     // --- umur riak ---
                     int j = 0;
                     for (int i = 0; i < n; i++) { drops[i].Age += dt; if (drops[i].Age < drops[i].Life) drops[j++] = drops[i]; }
                     for (int i = j; i < n; i++) drops[i] = null;
                     n = j;
-                    int iv = n > 0 ? 16 : 40; if (tm.Interval != iv) tm.Interval = iv;
-                    if (n == 0)
+                    int iv = n > 0 || aura ? 16 : 40; if (tm.Interval != iv) tm.Interval = iv;
+                    if (n == 0 && !aura)
                     {
                         if (shown) { ShowWindow(w.Handle, 0); shown = false; }
                         return;
                     }
 
                     // --- gambar ---
-                    Rectangle box = Painter.Bounds(drops[0]);
-                    for (int i = 1; i < n; i++) box = Rectangle.Union(box, Painter.Bounds(drops[i]));
+                    Rectangle box = aura ? p.AuraBounds() : Painter.Bounds(drops[0]);
+                    for (int i = aura ? 0 : 1; i < n; i++) box = Rectangle.Union(box, Painter.Bounds(drops[i]));
                     box = Rectangle.Intersect(box, SystemInformation.VirtualScreen);
                     if (box.Width <= 0 || box.Height <= 0) return;
                     if (box.Width > dibW || box.Height > dibH)

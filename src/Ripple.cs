@@ -142,7 +142,7 @@ namespace LiquidMac
         // ---------- CAHAYA BERPENDAR: cahaya lembut mengikuti kursor dan menerangi warna wallpaper di bawahnya ----------
         private sealed unsafe class Glow
         {
-            public const float Rad = 85f, Halo = 34f;                     // jari-jari kaca, lebar pendar di luar tepi
+            public const float Rad = 125f, Halo = 0f;                     // jari-jari area blur (memudar halus ke tepi, tanpa garis)
             private int[] _r = new int[0], _g = new int[0], _b = new int[0], _t = new int[0];
             public float X, Y, A, T;                                       // posisi (meluncur lembut), kekuatan 0..1, waktu
 
@@ -156,12 +156,12 @@ namespace LiquidMac
             public bool Empty { get { return A <= 0; } }
             public Rectangle Bounds() { int e = (int)(Rad + Halo) + 2; return new Rectangle((int)X - e, (int)Y - e, e * 2, e * 2); }
 
-            // Kaca buram: isi = wallpaper di-blur + sedikit putih susu, tepi = garis cahaya tipis berpendar + pendar lembut di luar.
+            // Kaca buram tanpa tepi: wallpaper di sekitar kursor diburamkan, kuat di tengah dan memudar halus ke luar.
             public void Compose(Painter p, uint[] bg, int bw, int bh, int bx, int by)
             {
                 Rectangle box = p.Box; int w = box.Width, h = box.Height;
                 if (p.Out.Length < w * h) p.Out = new uint[w * h];
-                const int B = 9;                                                    // jari-jari blur (2x kotak = mendekati gaussian)
+                const int B = 11;                                                    // jari-jari blur (2x kotak = mendekati gaussian)
                 int ew = w + B * 4, eh = h + B * 4, n = ew * eh;
                 if (_r.Length < n) { _r = new int[n]; _g = new int[n]; _b = new int[n]; _t = new int[n]; }
                 for (int y = 0; y < eh; y++)
@@ -176,8 +176,7 @@ namespace LiquidMac
                 }
                 for (int k = 0; k < 2; k++) { BlurH(_r, ew, eh, B); BlurV(_r, ew, eh, B); BlurH(_g, ew, eh, B); BlurV(_g, ew, eh, B); BlurH(_b, ew, eh, B); BlurV(_b, ew, eh, B); }
 
-                float pulse = 0.8f + 0.2f * (float)Math.Sin(T * 2.2);                 // berpendar pelan
-                float ro = Rad + Halo;
+                float ro = Rad;
                 fixed (uint* o0 = p.Out) fixed (uint* b0 = bg)
                 {
                     for (int y = 0; y < h; y++)
@@ -190,31 +189,16 @@ namespace LiquidMac
                         {
                             int sx = box.Left + x, px0 = sx - bx; if (px0 < 0) px0 = 0; else if (px0 >= bw) px0 = bw - 1;
                             uint c = brow[px0];
-                            float dx = sx + 0.5f - X, q = dx * dx + dy2;
-                            if (q >= ro * ro || A <= 0) { o[x] = c | 0xFF000000u; continue; }
-                            float dist = (float)Math.Sqrt(q);
+                            float dx = sx + 0.5f - X, q = (dx * dx + dy2) / (ro * ro);
+                            if (q >= 1f || A <= 0) { o[x] = c | 0xFF000000u; continue; }
+                            // bobot blur: penuh di tengah, memudar sangat halus ke tepi (smoothstep), tanpa garis lingkaran
+                            float k = 1f - q; k = k * k * (3f - 2f * k) * A;
                             float r0 = (c >> 16) & 255, g0 = (c >> 8) & 255, b0c = c & 255;
-                            float r = r0, g = g0, b = b0c;
-                            // warna cahaya = warna wallpaper dicerahkan
-                            float lr = Math.Min(255f, r0 * 1.6f + 70), lg = Math.Min(255f, g0 * 1.6f + 70), lb = Math.Min(255f, b0c * 1.6f + 70);
-                            float inside = Math.Max(0f, Math.Min(1f, Rad - dist + 0.5f));      // tepi kaca halus (anti-alias)
-                            if (inside > 0)
-                            {
-                                int ei = er + x;
-                                float fr = _r[ei], fg = _g[ei], fb = _b[ei];
-                                float milk = 0.2f + 0.08f * (1f - (dy + Rad) / (2f * Rad));     // putih susu, sedikit lebih terang di atas
-                                fr += (255 - fr) * milk; fg += (255 - fg) * milk; fb += (255 - fb) * milk;
-                                float edge = dist / Rad; edge = edge * edge * edge * 0.18f;        // tepi dalam sedikit lebih terang (tebal kaca)
-                                fr += (lr - fr) * edge; fg += (lg - fg) * edge; fb += (lb - fb) * edge;
-                                r += (fr - r) * inside; g += (fg - g) * inside; b += (fb - b) * inside;
-                            }
-                            float rim = 1f - Math.Abs(dist - Rad) / 1.8f;                        // garis cahaya tipis
-                            float glow = dist > Rad ? 1f - (dist - Rad) / Halo : 0f;              // pendar lembut di luar
-                            float add = (rim > 0 ? rim * 0.85f : 0f) + (glow > 0 ? glow * glow * 0.35f : 0f);
-                            add *= pulse; if (add > 1) add = 1;
-                            r += (lr - r) * add; g += (lg - g) * add; b += (lb - b) * add;
-                            // menyala / padam perlahan
-                            r = r0 + (r - r0) * A; g = g0 + (g - g0) * A; b = b0c + (b - b0c) * A;
+                            int ei = er + x;
+                            float fr = _r[ei], fg = _g[ei], fb = _b[ei];
+                            const float milk = 0.10f;                                         // sentuhan kaca buram yang sangat tipis
+                            fr += (255 - fr) * milk; fg += (255 - fg) * milk; fb += (255 - fb) * milk;
+                            float r = r0 + (fr - r0) * k, g = g0 + (fg - g0) * k, b = b0c + (fb - b0c) * k;
                             o[x] = 0xFF000000u | (uint)r << 16 | (uint)g << 8 | (uint)b;
                         }
                     }

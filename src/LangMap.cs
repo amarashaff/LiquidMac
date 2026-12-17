@@ -596,7 +596,7 @@ namespace LiquidMac
             m["Wallpaper bergerak"] = "Animated wallpaper";
             m["Riak air di wallpaper"] = "Water ripples on the wallpaper";
             m["Gaya efek wallpaper"] = "Wallpaper effect style";
-            m["Riak air: gelombang menyebar dari kursor. Cahaya berpendar: gelembung kaca buram bertepi cahaya tipis yang mengikuti kursor."] = "Water ripples: waves spread from the pointer. Glow: a frosted-glass bubble with a thin glowing rim follows the pointer.";
+            m["Riak air: gelombang menyebar dari kursor. Cahaya berpendar: wallpaper di sekitar kursor diburamkan seperti kaca buram, memudar halus tanpa tepi."] = "Water ripples: waves spread from the pointer. Glow: the wallpaper around the pointer is softly frosted, fading out with no edge.";
             m["Riak air"] = "Water ripples";
             m["Cahaya berpendar"] = "Glow";
             m["Kursor yang melintas di wallpaper meninggalkan riak halus seperti menyentuh air; klik di desktop membuat riak lebih besar. Ringan: hanya bekerja saat kursor di desktop."] = "Moving the pointer over the wallpaper leaves soft ripples, like touching water; clicking the desktop makes a bigger ripple. Lightweight: only runs while the pointer is on the desktop.";

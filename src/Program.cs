@@ -5314,7 +5314,7 @@ namespace LiquidMac
                 new EventHandler[] { delegate { LiveWall.Set(""); }, delegate { LiveWall.Set("ungu"); }, delegate { LiveWall.Set("samudra"); }, delegate { LiveWall.Set("zamrud"); }, delegate { LiveWall.Set("senja"); }, delegate { LiveWall.Set("aurora"); }, delegate { LiveWall.Set("grafit"); } },
                 delegate { return Idx(LiveWall.Keys, LiveWall.Current); });
             ToggleCard(L.T("Riak air di wallpaper"), L.T("Kursor yang melintas di wallpaper meninggalkan riak halus seperti menyentuh air; klik di desktop membuat riak lebih besar. Ringan: hanya bekerja saat kursor di desktop."), "WallRipple");
-            ChoiceCard(L.T("Gaya efek wallpaper"), L.T("Riak air: gelombang menyebar dari kursor. Cahaya berpendar: gelembung kaca buram bertepi cahaya tipis yang mengikuti kursor."),
+            ChoiceCard(L.T("Gaya efek wallpaper"), L.T("Riak air: gelombang menyebar dari kursor. Cahaya berpendar: wallpaper di sekitar kursor diburamkan seperti kaca buram, memudar halus tanpa tepi."),
                 new string[] { L.T("Riak air"), L.T("Cahaya berpendar") },
                 new EventHandler[] { delegate { WallRipple.SetStyle("riak"); }, delegate { WallRipple.SetStyle("cahaya"); } },
                 delegate { return Idx(WallRipple.Styles, WallRipple.Style); });
@@ -5687,7 +5687,7 @@ namespace LiquidMac
 
         public static void RequestSettings() { if (SettingsRequested != null) SettingsRequested(); }
 
-        public const string Version = "1.7.72";
+        public const string Version = "1.7.73";
         public const string DonateUrl = "https://saweria.co/aashaf";
         public const string RepoUrl = "https://github.com/amarashaff/LiquidMac";
 

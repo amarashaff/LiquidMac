@@ -80,6 +80,7 @@ namespace LiquidMac
             private void Aura()
             {
                 float ro = AR + 22, ro2 = ro * ro;
+                float p3c = (float)Math.Cos(AT * 2.6f), p3s = (float)Math.Sin(AT * 2.6f), p5c = (float)Math.Cos(AT * 3.4f), p5s = (float)Math.Sin(AT * 3.4f);
                 int x0 = Math.Max(Box.Left, (int)(AX - ro)), x1 = Math.Min(Box.Right, (int)(AX + ro) + 1);
                 int y0 = Math.Max(Box.Top, (int)(AY - ro)), y1 = Math.Min(Box.Bottom, (int)(AY + ro) + 1);
                 int w = Box.Width;
@@ -93,8 +94,10 @@ namespace LiquidMac
                         {
                             float dx = x + 0.5f - AX, q = dx * dx + dy2; if (q > ro2) continue;
                             float dist = (float)Math.Sqrt(q);
-                            float ang = (float)Math.Atan2(dy, dx);
-                            float r = AR + 4f * (float)Math.Sin(ang * 3 + AT * 2.6f) + 3f * (float)Math.Sin(ang * 5 - AT * 3.4f);   // tepi bergoyang
+                            float inv = dist > 0.001f ? 1f / dist : 0f, cs = dx * inv, sn = dy * inv, c2 = cs * cs, s2 = sn * sn;
+                            float s3 = sn * (3 - 4 * s2), c3 = cs * (4 * c2 - 3);
+                            float s5 = sn * (16 * s2 * s2 - 20 * s2 + 5), c5 = cs * (16 * c2 * c2 - 20 * c2 + 5);
+                            float r = AR + 4f * (s3 * p3c + c3 * p3s) + 3f * (s5 * p5c - c5 * p5s);   // tepi bergoyang: sin(3a+t1), sin(5a-t2)
                             float v = 0;
                             float k = dist / r; if (k < 1) { float m = 1 - k * k; v += 0.32f * m * m; }                         // cahaya tengah
                             float sr = (dist - r) / 7f; if (sr > -2 && sr < 2) { float hs = sr * 0.5f; v += (float)Math.Sin(sr * 1.5707963f) * (1 - hs * hs) * 1.1f; }
@@ -238,7 +241,7 @@ namespace LiquidMac
                     for (int i = 0; i < n; i++) { drops[i].Age += dt; if (drops[i].Age < drops[i].Life) drops[j++] = drops[i]; }
                     for (int i = j; i < n; i++) drops[i] = null;
                     n = j;
-                    int iv = n > 0 || aura ? 16 : 40; if (tm.Interval != iv) tm.Interval = iv;
+                    int iv = (n > 0 || aura) ? (ms - lastMove < 400 || ms - lastSpawn < 300 ? 16 : 33) : 40; if (tm.Interval != iv) tm.Interval = iv;
                     if (n == 0 && !aura)
                     {
                         if (shown) { ShowWindow(w.Handle, 0); shown = false; }

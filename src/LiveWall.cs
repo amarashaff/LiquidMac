@@ -222,15 +222,20 @@ namespace LiquidMac
             {
                 if (m.Msg == 0x0014) { m.Result = new IntPtr(1); return; }                  // WM_ERASEBKGND
                 if (m.Msg == 0x0084) { m.Result = new IntPtr(-1); return; }                 // WM_NCHITTEST: tembus klik
-                if (m.Msg == 0x000F) { ValidateRect(Handle, IntPtr.Zero); Blit(); return; } // WM_PAINT
+                if (m.Msg == 0x000F) { Native.RECT u; bool any = GetUpdateRect(Handle, out u, false); ValidateRect(Handle, IntPtr.Zero); if (any) Blit(u); return; } // WM_PAINT: hanya bagian yang rusak
                 base.WndProc(ref m);
             }
             public void Blit()
+            {
+                Native.RECT all = new Native.RECT(); all.Right = P.W; all.Bottom = P.H; Blit(all);
+            }
+            public void Blit(Native.RECT clip)
             {
                 if (Handle == IntPtr.Zero || P.Px == null) return;
                 IntPtr dc = GetDC(Handle); if (dc == IntPtr.Zero) return;
                 try
                 {
+                    if (clip.Left > 0 || clip.Top > 0 || clip.Right < P.W || clip.Bottom < P.H) IntersectClipRect(dc, clip.Left, clip.Top, clip.Right, clip.Bottom);
                     BITMAPINFOHEADER bi = new BITMAPINFOHEADER(); bi.biSize = 40; bi.biWidth = P.W; bi.biHeight = -P.H; bi.biPlanes = 1; bi.biBitCount = 32;
                     SetDIBitsToDevice(dc, 0, 0, (uint)P.W, (uint)P.H, 0, 0, 0, (uint)P.H, P.Px, ref bi, 0);
                 }
@@ -362,6 +367,8 @@ namespace LiquidMac
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr h);
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out Native.RECT r);
         [DllImport("user32.dll")] private static extern bool ValidateRect(IntPtr h, IntPtr r);
+        [DllImport("user32.dll")] private static extern bool GetUpdateRect(IntPtr h, out Native.RECT r, bool erase);
+        [DllImport("gdi32.dll")] private static extern int IntersectClipRect(IntPtr dc, int l, int t, int r, int b);
         [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr h);
         [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr h, IntPtr dc);
         [DllImport("gdi32.dll")] private static extern int SetDIBitsToDevice(IntPtr dc, int x, int y, uint w, uint h, int sx, int sy, uint start, uint lines, uint[] bits, ref BITMAPINFOHEADER bi, uint use);

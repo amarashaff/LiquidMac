@@ -236,6 +236,7 @@ namespace LiquidMac
                 try
                 {
                     if (clip.Left > 0 || clip.Top > 0 || clip.Right < P.W || clip.Bottom < P.H) IntersectClipRect(dc, clip.Left, clip.Top, clip.Right, clip.Bottom);
+                    Rectangle rb = RippleArea; if (!rb.IsEmpty) ExcludeClipRect(dc, rb.Left, rb.Top, rb.Right, rb.Bottom);   // area itu digambar WallRipple
                     BITMAPINFOHEADER bi = new BITMAPINFOHEADER(); bi.biSize = 40; bi.biWidth = P.W; bi.biHeight = -P.H; bi.biPlanes = 1; bi.biBitCount = 32;
                     SetDIBitsToDevice(dc, 0, 0, (uint)P.W, (uint)P.H, 0, 0, 0, (uint)P.H, P.Px, ref bi, 0);
                 }
@@ -291,6 +292,9 @@ namespace LiquidMac
         // Frame terakhir untuk riak wallpaper (WallRipple): piksel layar penuh berawal di VirtualScreen; null bila mati.
         private static volatile Host _host;
         public static IntPtr HostHandle { get { Host h = _host; return h != null ? h.Handle : IntPtr.Zero; } }
+        private static readonly object _rbLock = new object(); private static Rectangle _rb;
+        public static void RippleBox(Rectangle r) { lock (_rbLock) _rb = r; }
+        private static Rectangle RippleArea { get { lock (_rbLock) return _rb; } }
         public static uint[] Pixels(out int w, out int h)
         {
             w = h = 0; Host c = _host; if (c == null || !Enabled || c.Handle == IntPtr.Zero) return null;
@@ -381,6 +385,7 @@ namespace LiquidMac
         [DllImport("user32.dll")] private static extern bool ValidateRect(IntPtr h, IntPtr r);
         [DllImport("user32.dll")] private static extern bool GetUpdateRect(IntPtr h, out Native.RECT r, bool erase);
         [DllImport("gdi32.dll")] private static extern int IntersectClipRect(IntPtr dc, int l, int t, int r, int b);
+        [DllImport("gdi32.dll")] private static extern int ExcludeClipRect(IntPtr dc, int l, int t, int r, int b);
         [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr h);
         [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr h, IntPtr dc);
         [DllImport("gdi32.dll")] private static extern int SetDIBitsToDevice(IntPtr dc, int x, int y, uint w, uint h, int sx, int sy, uint start, uint lines, uint[] bits, ref BITMAPINFOHEADER bi, uint use);

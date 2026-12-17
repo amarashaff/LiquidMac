@@ -245,7 +245,7 @@ namespace LiquidMac
 
         private static void Loop()
         {
-            Host w = new Host(); int tries = 0;
+            Host w = new Host(); int tries = 0; _host = w;
             System.Windows.Forms.Timer tm = new System.Windows.Forms.Timer(); tm.Interval = 62;
             Stopwatch clock = Stopwatch.StartNew(), cost = new Stopwatch(); double last = 0, avg = 0; long nextCheck = 0; bool pause = false; string shown = null;
             tm.Tick += delegate
@@ -282,10 +282,22 @@ namespace LiquidMac
             tm.Start();
             Application.Run();
             tm.Dispose();
+            _host = null;
             try { if (w.Handle != IntPtr.Zero) w.DestroyHandle(); } catch { }
         }
 
         private static IntPtr _def;      // SHELLDLL_DefView (ikon) bila satu induk dengan kita
+
+        // Frame terakhir untuk riak wallpaper (WallRipple): piksel layar penuh berawal di VirtualScreen; null bila mati.
+        private static volatile Host _host;
+        public static IntPtr HostHandle { get { Host h = _host; return h != null ? h.Handle : IntPtr.Zero; } }
+        public static uint[] Pixels(out int w, out int h)
+        {
+            w = h = 0; Host c = _host; if (c == null || !Enabled || c.Handle == IntPtr.Zero) return null;
+            uint[] px = c.P.Px; int pw = c.P.W, ph = c.P.H;
+            if (px == null || pw <= 0 || px.Length != pw * ph) return null;
+            w = pw; h = ph; return px;
+        }
 
         private static bool Attach(Host w)
         {

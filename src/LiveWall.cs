@@ -317,7 +317,8 @@ namespace LiquidMac
         {
             Rectangle v = SystemInformation.VirtualScreen;
             bool size = v.Width != w.P.W || v.Height != w.P.H;
-            bool order = _def != IntPtr.Zero && GetWindow(_def, 2) != w.Handle;
+            IntPtr nx = _def != IntPtr.Zero ? GetWindow(_def, 2) : IntPtr.Zero;
+            bool order = _def != IntPtr.Zero && nx != w.Handle && !(nx != IntPtr.Zero && nx == WallRipple.Hwnd && GetWindow(nx, 2) == w.Handle);   // riak wallpaper boleh di atas kita
             if (!size && !order) return;
             if (size) w.P.Size(v.Width, v.Height);
             SetWindowPos(w.Handle, _def, 0, 0, v.Width, v.Height, 0x0010 | (_def == IntPtr.Zero ? 0x0004u : 0u));

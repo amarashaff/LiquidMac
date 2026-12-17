@@ -47,10 +47,10 @@ namespace LiquidMac
                     Drop d = drops[k];
                     float a = d.Age / d.Life; if (a >= 1) continue;
                     float ease = 1f - (float)Math.Pow(1 - a, 2.2);
-                    float env = (float)Math.Pow(1 - a, 1.6) * Math.Min(1f, a * 10f) * d.Amp;
-                    Ring(d, 4f + d.Max * ease, 5f + 7f * a, env);
+                    float env = (float)Math.Pow(1 - a, 1.2) * Math.Min(1f, a * 10f) * d.Amp;
+                    Ring(d, 4f + d.Max * ease, 6f + 8f * a, env);
                     float r2 = (4f + d.Max * ease) * 0.62f - 6f;
-                    if (r2 > 3) Ring(d, r2, 4f + 5f * a, env * 0.55f);
+                    if (r2 > 3) Ring(d, r2, 5f + 6f * a, env * 0.7f);
                 }
                 fixed (float* acc = Acc)
                 {
@@ -62,10 +62,10 @@ namespace LiquidMac
                             float v = s[x];
                             if (v > 0.004f)
                             {
-                                uint al = (uint)Math.Min(255f, v * 120f);                         // kilau terang kebiruan
+                                uint al = (uint)Math.Min(255f, v * 235f);                         // kilau terang kebiruan
                                 o[x] = al << 24 | (al * 232 / 255) << 16 | (al * 242 / 255) << 8 | al;
                             }
-                            else if (v < -0.004f) o[x] = (uint)Math.Min(255f, -v * 80f) << 24;      // lembah gelap tipis
+                            else if (v < -0.004f) o[x] = (uint)Math.Min(255f, -v * 150f) << 24;      // lembah gelap tipis
                             else o[x] = 0;
                         }
                     }

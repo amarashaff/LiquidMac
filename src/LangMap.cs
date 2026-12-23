@@ -767,6 +767,12 @@ namespace LiquidMac
             m["Urutkan: Tanggal Dibuat"] = "Sort by: Date Created";
             m["Urutkan: Jenis"] = "Sort by: Kind";
             m["Pakai untuk Semua Folder"] = "Use for All Folders";
+            m["Yang Baru di LiquidMac"] = "What's New in LiquidMac";
+            m["Diperbarui ke versi "] = "Updated to version ";
+            m["Fitur baru"] = "New features";
+            m["Perbaikan bug"] = "Bug fixes";
+            m["Mengerti"] = "Got it";
+            m["Lihat catatan rilis lengkap"] = "See the full release notes";
             return m;
         }
     }

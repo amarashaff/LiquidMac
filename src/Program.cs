@@ -4275,6 +4275,21 @@ namespace LiquidMac
         private System.Windows.Forms.Timer _donate;
         private DonateForm _donateForm;
 
+        // Popup "Yang Baru" sekali setelah pembaruan; ditunda selama layar penuh, Launchpad, atau popup donasi terbuka.
+        private System.Windows.Forms.Timer _news; private WhatsNewForm _newsForm;
+        private void CheckNews()
+        {
+            if (_fullscreenHidden || Program.LaunchpadOpen || (_donateForm != null && _donateForm.Visible) || (_newsForm != null && _newsForm.Visible)) return;
+            System.Collections.Generic.List<WhatsNew.Item> l = WhatsNew.Due(DateTime.Now);
+            if (l.Count == 0) return;
+            WhatsNew.MarkSeen(); ShowNews(l);
+        }
+        private void ShowNews(System.Collections.Generic.List<WhatsNew.Item> l)
+        {
+            if (_newsForm == null || _newsForm.IsDisposed) _newsForm = new WhatsNewForm();
+            _newsForm.Popup(l);
+        }
+
         // Pengingat donasi seminggu sekali; berhenti selamanya setelah tautan donasi diklik.
         private void CheckDonate()
         {
@@ -4373,6 +4388,7 @@ namespace LiquidMac
                 else if (cmd == 9) ExitApp();
                 else if (cmd == 10) Uninstall();
                 else if (cmd == 13) ZTest();
+                else if (cmd == 14) ShowNews(WhatsNew.Since("0"));
                 else if (cmd == 11) { if (_donateForm == null || _donateForm.IsDisposed) _donateForm = new DonateForm(); _donateForm.Popup(); }
                 else if (cmd >= 4 && cmd <= 7) { string[] md = { "wifi", "sound", "battery", "control" }; _cp.Toggle(md[cmd - 4], Screen.PrimaryScreen.Bounds.Right - Ui.P(60), _bar.Visible ? _bar.VisibleBottom : 0); }
                 else ShowSettings();
@@ -4392,6 +4408,10 @@ namespace LiquidMac
                 _donate = new System.Windows.Forms.Timer(); _donate.Interval = 5 * 60 * 1000;
                 _donate.Tick += delegate { _donate.Interval = 30 * 60 * 1000; CheckDonate(); };
                 _donate.Start();
+                WhatsNew.Start();
+                _news = new System.Windows.Forms.Timer(); _news.Interval = 20 * 1000;
+                _news.Tick += delegate { _news.Interval = 10 * 60 * 1000; CheckNews(); };
+                _news.Start();
             }
             Media.Start();
             _lights = new TrafficLights();
@@ -4471,6 +4491,7 @@ namespace LiquidMac
                     if (Environment.GetEnvironmentVariable("LM_LOCKANIM") != null) { try { foreach (double lt in new double[] { 0, 6, 14 }) LockCurtain.Snapshot(Path.Combine(d, "lock-anim-" + (int)lt + ".png"), lt); } catch (Exception ex) { Log.Write("snap lockanim: " + ex); } }
                     try { DonateForm df = new DonateForm(); for (int di = 0; di < 4; di++) df.SnapshotTo(Path.Combine(d, "donate-" + di + ".png"), 0.3 + di * 0.13); } catch (Exception ex) { Log.Write("snap donate: " + ex); }
                     if (Environment.GetEnvironmentVariable("LM_PROMO") != null) { try { if (Environment.GetEnvironmentVariable("LM_ANIMONLY") == null) Promo.Run(d, _notch, _dock); Promo.RunAnim(d, _notch, _dock); } catch (Exception ex) { Log.Write("promo: " + ex); } }
+                    if (Environment.GetEnvironmentVariable("LM_WHATSNEW") != null) { try { WhatsNew.Test(d); } catch (Exception ex) { Log.Write("whatsnew: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_FINDER") != null) { try { FinderForm.Snapshot(d); } catch (Exception ex) { Log.Write("finder snap: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_ANIMBIG") != null) { try { WinAnim.TestBig(d); } catch (Exception ex) { Log.Write("animbig: " + ex); } }
                     if (Environment.GetEnvironmentVariable("LM_SHADOW") != null) { try { WinAnim.TestShadow(d); } catch (Exception ex) { Log.Write("shadow: " + ex); } }
@@ -5687,7 +5708,7 @@ namespace LiquidMac
 
         public static void RequestSettings() { if (SettingsRequested != null) SettingsRequested(); }
 
-        public const string Version = "1.7.77";
+        public const string Version = "1.7.78";
         public const string DonateUrl = "https://saweria.co/aashaf";
         public const string RepoUrl = "https://github.com/amarashaff/LiquidMac";
 
@@ -5731,6 +5752,7 @@ namespace LiquidMac
                         else if (a == "--uninstall") cmd = 10;
                         else if (a == "--ztest") cmd = 13;
                         else if (a == "--donate") cmd = 11;
+                        else if (a == "--whatsnew") cmd = 14;
                     }
                     Native.PostMessage((IntPtr)0xFFFF, (int)MessageWindow.Msg, (IntPtr)cmd, IntPtr.Zero);
                     return;
@@ -5741,6 +5763,7 @@ namespace LiquidMac
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
                 Application.ThreadException += delegate (object s, ThreadExceptionEventArgs e) { Log.Write("ui: " + e.Exception); };
                 AppDomain.CurrentDomain.UnhandledException += delegate (object s, UnhandledExceptionEventArgs e) { Log.Write("fatal: " + e.ExceptionObject); try { TaskbarGate.Stop(); } catch { } };
+                WhatsNew.Init();
                 Settings.Load();
                 try { MacFont.Install(); } catch (Exception ex) { Log.Write("font: " + ex.Message); }
                 Ui.Init();

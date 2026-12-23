@@ -216,6 +216,8 @@ namespace LiquidMac
             Menus.Sep(m);
             Menus.Add(m, L.T("Menaik") + (_sortDesc ? "" : "  ✓"), delegate { if (_sortDesc) SetSort(_sortKey); });
             Menus.Add(m, L.T("Menurun") + (_sortDesc ? "  ✓" : ""), delegate { if (!_sortDesc) SetSort(_sortKey); });
+            Menus.Sep(m);
+            Menus.Add(m, L.T("Pakai untuk Semua Folder"), delegate { SortEverywhere(); });
             m.Show(this, at);
         }
 

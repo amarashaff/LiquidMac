@@ -22,7 +22,7 @@ namespace LiquidMac
         public string Name, Path, Type;
         public bool IsDir;
         public long Size;
-        public DateTime Modified, Created;
+        public DateTime Modified, Created, Newest;   // Newest: untuk folder, tanggal isi terbarunya
     }
 
     internal sealed partial class FinderForm : Form
@@ -267,6 +267,8 @@ namespace LiquidMac
             if (_colRoot == null || !Under(_path, _colRoot)) _colRoot = _path;
             if (_search != null && _search.Text.Length > 0) _search.Text = "";
             CloseQuickLook();
+            SortOf(_path, out _sortKey, out _sortDesc);   // tiap folder punya urutan sendiri
+            DropAges();
             Load();
             Watch();
             Text = Title(_path) + " — Finder";
@@ -296,7 +298,7 @@ namespace LiquidMac
             List<FinderItem> l;
             if (_colCache.TryGetValue(dir, out l)) return l;
             l = new List<FinderItem>();
-            if (_arc != null && Under(dir, _arc.File)) { l = ArcItems(dir.Substring(_arc.File.Length).Trim('\\')); l.Sort(SortCmp()); _colCache[dir] = l; return l; }
+            if (_arc != null && Under(dir, _arc.File)) { l = ArcItems(dir.Substring(_arc.File.Length).Trim('\\')); FillAges(l); l.Sort(SortCmpFor(dir)); _colCache[dir] = l; return l; }
             try
             {
                 foreach (FileSystemInfo fi in new DirectoryInfo(dir).EnumerateFileSystemInfos())
@@ -313,7 +315,8 @@ namespace LiquidMac
                 }
             }
             catch { }
-            l.Sort(SortCmp());
+            { string ck; bool cd; SortOf(dir, out ck, out cd); NeedAges(l, ck); }
+            FillAges(l); l.Sort(SortCmpFor(dir));
             _colCache[dir] = l;
             return l;
         }
@@ -423,6 +426,7 @@ namespace LiquidMac
             }
             catch (Exception ex) { Log.Write("finder load: " + ex.Message); }
             _items = l;
+            NeedAges(l, _sortKey);
             ApplyView();
         }
 
@@ -431,23 +435,23 @@ namespace LiquidMac
             string[] words = Words(_query);
             List<FinderItem> v = words.Length == 0 ? new List<FinderItem>(_items) : _items.FindAll(delegate (FinderItem i) { return NameMatch(LeafOf(i.Path), words); });
             if (words.Length > 0) v.AddRange(_found);   // hasil dari subfolder
-            v.Sort(SortCmp());
+            FillAges(v);
+            v.Sort(SortCmp(_sortKey, _sortDesc));
             _view = v;
             _hoverIdx = -1;
         }
 
-        private Comparison<FinderItem> SortCmp()
+        private Comparison<FinderItem> SortCmp(string key, bool desc)
         {
             Comparison<FinderItem> cmp;
-            switch (_sortKey)
+            switch (key)
             {
-                case "date": cmp = delegate (FinderItem a, FinderItem b) { return a.Modified.CompareTo(b.Modified); }; break;
+                case "date": cmp = delegate (FinderItem a, FinderItem b) { return a.Newest.CompareTo(b.Newest); }; break;
                 case "created": cmp = delegate (FinderItem a, FinderItem b) { return a.Created.CompareTo(b.Created); }; break;
                 case "size": cmp = delegate (FinderItem a, FinderItem b) { return a.Size.CompareTo(b.Size); }; break;
                 case "type": cmp = delegate (FinderItem a, FinderItem b) { return string.Compare(a.Type, b.Type, StringComparison.CurrentCultureIgnoreCase); }; break;
                 default: cmp = delegate (FinderItem a, FinderItem b) { return NaturalCompare(a.Name, b.Name); }; break;
             }
-            string key = _sortKey; bool desc = _sortDesc;
             return delegate (FinderItem a, FinderItem b)
             {
                 if (a.IsDir != b.IsDir && key == "name") return a.IsDir ? -1 : 1;
@@ -467,8 +471,9 @@ namespace LiquidMac
             {
                 _fw = new FileSystemWatcher(_path); _fw.IncludeSubdirectories = false;
                 _fw.NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size | NotifyFilters.LastWrite;
-                FileSystemEventHandler h = delegate { _dirty = true; };
-                _fw.Created += h; _fw.Deleted += h; _fw.Changed += h; _fw.Renamed += delegate { _dirty = true; };
+                string wp = _path;
+                FileSystemEventHandler h = delegate { _dirty = true; BumpAges(wp); };
+                _fw.Created += h; _fw.Deleted += h; _fw.Changed += h; _fw.Renamed += delegate { _dirty = true; BumpAges(wp); };
                 _fw.EnableRaisingEvents = true;
             }
             catch { }
@@ -495,6 +500,7 @@ namespace LiquidMac
             if (_hoverIdx >= 0 && _hoverA < 1) { _hoverA = Math.Min(1, _hoverA + 0.18f); inv = true; }
             if (Math.Abs(_colX - _colXT) > 0.5f) { _colX += (_colXT - _colX) * 0.22f; inv = true; } else _colX = _colXT;
             if (DrainSearch()) inv = true;
+            if (DrainAges()) inv = true;
             SyncDoc();
             if (inv) Invalidate();
         }
@@ -1045,7 +1051,7 @@ namespace LiquidMac
                         }
                     }
                     if (wide) g.DrawString(it.Created.ToString("d MMM yyyy HH.mm", L.Culture), _f, db, xs[4], ty);
-                    g.DrawString((byMade ? it.Created : it.Modified).ToString("d MMM yyyy HH.mm", L.Culture), _f, db, xs[1], ty);
+                    g.DrawString((byMade ? it.Created : _sortKey == "date" ? it.Newest : it.Modified).ToString("d MMM yyyy HH.mm", L.Culture), _f, db, xs[1], ty);
                     g.DrawString(it.IsDir ? "--" : Human(it.Size), _f, db, xs[2], ty);
                     g.DrawString(Fit(g, it.Type, _f, ws[3]), _f, db, xs[3], ty);
                 }
@@ -1476,7 +1482,6 @@ namespace LiquidMac
         }
 
         private void SetMode(string mode) { if (_mode == mode) return; _mode = mode; _scroll = _scrollT = 0; _navAt = DateTime.Now; _colRoot = _path; _colX = _colXT = 0; Settings.SetS("FinderView", mode); Invalidate(); }
-        private void SetSort(string key) { if (_sortKey == key) _sortDesc = !_sortDesc; else { _sortKey = key; _sortDesc = key == "date" || key == "created" || key == "size"; } Settings.SetS("FinderSort", _sortKey); Settings.Set("FinderSortDesc", _sortDesc); _colCache.Clear(); ApplyView(); Invalidate(); }
 
         // ---------- mouse ----------
         protected override void OnMouseMove(MouseEventArgs e)
@@ -1751,6 +1756,9 @@ namespace LiquidMac
                 }
             };
             string plus = Environment.GetEnvironmentVariable("LM_FINDERPLUS");
+            string st = Environment.GetEnvironmentVariable("LM_FINDERSORT");
+            if (st != null) f.TestSort(st, dir);
+            if (st != null && plus == null) { f.Close(); return; }
             if (plus != null) { f.TestPlus(plus, dir, shot); f.Close(); return; }
             string foto = Path.Combine(home, "Foto"), dok = Path.Combine(home, "Dokumen");
             if (!Directory.Exists(foto)) foto = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
@@ -1877,13 +1885,13 @@ namespace LiquidMac
             log.AppendLine("list row band=" + _band + " selected=" + _sel.Count);
             OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, q1.X, q1.Y, 0));
             // urutan kolom induk mengikuti pilihan
-            _mode = "column"; _sortKey = "date"; _sortDesc = true; _colCache.Clear(); _colRoot = home;
+            _mode = "column"; _sortKey = "date"; _sortDesc = true; Settings.SetTemp("FinderSort", "date"); Settings.SetTemp("FinderSortDesc", "1"); _colCache.Clear(); _colRoot = home;
             string sub = null; foreach (string d in Directory.GetDirectories(home)) { sub = d; break; }
             if (sub != null)
             {
-                List<FinderItem> col = ColList(home); List<FinderItem> sorted = new List<FinderItem>(col); sorted.Sort(SortCmp());
+                List<FinderItem> col = ColList(home); List<FinderItem> sorted = new List<FinderItem>(col); sorted.Sort(SortCmpFor(home));
                 bool same = true; for (int i = 0; i < col.Count; i++) if (col[i].Path != sorted[i].Path) same = false;
-                bool byDate = true; for (int i = 1; i < col.Count; i++) if (col[i - 1].Modified < col[i].Modified) byDate = false;
+                bool byDate = true; for (int i = 1; i < col.Count; i++) if (col[i - 1].Newest < col[i].Newest) byDate = false;
                 log.AppendLine("parent column sorted by date=" + (same && byDate));
             }
             File.WriteAllText(Path.Combine(dir, "arc-test.txt"), log.ToString(), Encoding.UTF8);
@@ -1899,7 +1907,7 @@ namespace LiquidMac
             Invalidate();
         }
 
-        protected override void OnActivated(EventArgs e) { base.OnActivated(e); _lastActive = this; Invalidate(); }
+        protected override void OnActivated(EventArgs e) { base.OnActivated(e); _lastActive = this; NeedAges(_items, _sortKey); Invalidate(); }
         protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); _deactAt = DateTime.Now; Invalidate(); }
     }
 }

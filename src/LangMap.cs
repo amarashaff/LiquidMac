@@ -766,6 +766,7 @@ namespace LiquidMac
             m["Urutkan: Tanggal Diubah"] = "Sort by: Date Modified";
             m["Urutkan: Tanggal Dibuat"] = "Sort by: Date Created";
             m["Urutkan: Jenis"] = "Sort by: Kind";
+            m["Pakai untuk Semua Folder"] = "Use for All Folders";
             return m;
         }
     }

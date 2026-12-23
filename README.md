@@ -77,7 +77,7 @@ Pemasang ini mengunduh versi terbaru ke `%LOCALAPPDATA%\Programs\LiquidMac`, mem
 - Animasi minimize **genie** yang tersedot ke balik ikon Dock, atau opsi **Kantong Ajaib**, lengkap dengan suara lembut.
 
 **Finder**
-- Pengelola berkas gaya macOS: sidebar Favorit & Lokasi, tampilan ikon (dengan thumbnail) dan daftar, path bar, pencarian, **Quick Look** (tekan Spasi), salin/potong/tempel, ganti nama, seret-lepas, dan menu klik kanan. Dibuka dari ikon Finder di Dock. Bisa dimatikan agar kembali ke File Explorer.
+- Pengelola berkas gaya macOS: sidebar Favorit & Lokasi, tampilan ikon (dengan thumbnail) dan daftar, path bar, tab (Ctrl+T), pencarian sampai ke subfolder, urutan nama/tanggal diubah/tanggal dibuat/ukuran/jenis, **Quick Look** (tekan Spasi), salin/potong/tempel, ganti nama, seret-lepas, dan menu klik kanan. Dibuka dari ikon Finder di Dock. Bisa dimatikan agar kembali ke File Explorer.
 
 **Launchpad**
 - Semua aplikasi, pencarian, kategori **Sering dipakai** & **Terakhir dibuka**, animasi bergelombang, dan navigasi keyboard.

@@ -22,10 +22,10 @@ namespace LiquidMac
         public string Name, Path, Type;
         public bool IsDir;
         public long Size;
-        public DateTime Modified;
+        public DateTime Modified, Created;
     }
 
-    internal sealed class FinderForm : Form
+    internal sealed partial class FinderForm : Form
     {
         // ---------- daftar jendela Finder terbuka ----------
         public static readonly List<FinderForm> All = new List<FinderForm>();
@@ -34,6 +34,11 @@ namespace LiquidMac
         public static void OpenAt(string path)
         {
             if (string.IsNullOrEmpty(path) || !Directory.Exists(path)) path = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!OpenInTab(path)) OpenWindow(path);
+        }
+
+        public static void OpenWindow(string path)
+        {
             FinderForm f = new FinderForm(path);
             f.Show(); f.Activate();
         }
@@ -118,7 +123,7 @@ namespace LiquidMac
         // tata letak
         private readonly int SideW = Ui.P(208), TopH = Ui.P(52), BarH = Ui.P(28);
         private int Pad { get { return WindowState == FormWindowState.Maximized ? Ui.P(8) : 0; } }
-        private Rectangle ContentRect { get { int p = Pad; return new Rectangle(p + SideW, p + TopH, ClientSize.Width - 2 * p - SideW, ClientSize.Height - 2 * p - TopH - BarH); } }
+        private Rectangle ContentRect { get { int p = Pad; return new Rectangle(p + SideW, p + TopH + TabH, ClientSize.Width - 2 * p - SideW, ClientSize.Height - 2 * p - TopH - TabH - BarH); } }
 
         private static readonly Color CSide = Color.FromArgb(38, 38, 44), CMain = Color.FromArgb(28, 28, 32), CTool = Color.FromArgb(34, 34, 40), CLine = Color.FromArgb(58, 58, 66);
         private static readonly Color CText = Color.FromArgb(236, 236, 242), CDim = Color.FromArgb(150, 152, 162), CAccent = Color.FromArgb(10, 132, 255);
@@ -151,7 +156,7 @@ namespace LiquidMac
 
             _search = new TextBox();
             _search.BorderStyle = BorderStyle.None; _search.BackColor = Color.FromArgb(54, 54, 62); _search.ForeColor = CText; _search.Font = _f;
-            _search.TextChanged += delegate { _query = _search.Text; ApplyView(); Invalidate(); };
+            _search.TextChanged += delegate { _query = _search.Text; StartSearch(); ApplyView(); _scroll = _scrollT = 0; Invalidate(); };
             _search.KeyDown += delegate (object s, KeyEventArgs e)
             {
                 if (e.KeyCode == Keys.Escape) { _search.Text = ""; Unfocus(); e.Handled = e.SuppressKeyPress = true; }
@@ -229,7 +234,8 @@ namespace LiquidMac
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            _closed = true; _thumbWake.Set();
+            _closed = true; _thumbWake.Set(); StopSearch();
+            if (_lastActive == this) _lastActive = null;
             All.Remove(this);
             if (_fw != null) { _fw.Dispose(); _fw = null; }
             CloseDoc(true);
@@ -298,7 +304,7 @@ namespace LiquidMac
                     try
                     {
                         if ((fi.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
-                        FinderItem it = new FinderItem(); it.Name = fi.Name; it.Path = fi.FullName; it.Modified = fi.LastWriteTime;
+                        FinderItem it = new FinderItem(); it.Name = fi.Name; it.Path = fi.FullName; it.Modified = fi.LastWriteTime; it.Created = fi.CreationTime;
                         it.IsDir = (fi.Attributes & FileAttributes.Directory) != 0;
                         if (!it.IsDir) { it.Size = ((FileInfo)fi).Length; string ext = Path.GetExtension(fi.Name); it.Type = ext.Length > 1 ? ext.Substring(1).ToUpperInvariant() + L.T(" berkas") : L.T("Berkas"); } else it.Type = "Folder";
                         l.Add(it);
@@ -329,7 +335,7 @@ namespace LiquidMac
             foreach (ArcEntry e in _arc.Children(inner))
             {
                 FinderItem it = new FinderItem();
-                it.Name = Path.GetFileName(e.Inner); it.Path = _arc.File + "\\" + e.Inner; it.Modified = e.Modified; it.IsDir = e.IsDir; it.Size = e.Size;
+                it.Name = Path.GetFileName(e.Inner); it.Path = _arc.File + "\\" + e.Inner; it.Modified = it.Created = e.Modified; it.IsDir = e.IsDir; it.Size = e.Size;
                 string ext = Path.GetExtension(it.Name);
                 it.Type = e.IsDir ? "Folder" : ext.Length > 1 ? ext.Substring(1).ToUpperInvariant() + L.T(" berkas") : L.T("Berkas");
                 l.Add(it);
@@ -405,7 +411,7 @@ namespace LiquidMac
                     {
                         if ((fi.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
                         FinderItem it = new FinderItem();
-                        it.Name = fi.Name; it.Path = fi.FullName; it.Modified = fi.LastWriteTime;
+                        it.Name = fi.Name; it.Path = fi.FullName; it.Modified = fi.LastWriteTime; it.Created = fi.CreationTime;
                         it.IsDir = (fi.Attributes & FileAttributes.Directory) != 0;
                         if (!it.IsDir) { it.Size = ((FileInfo)fi).Length; string ext = Path.GetExtension(fi.Name); it.Type = ext.Length > 1 ? ext.Substring(1).ToUpperInvariant() + L.T(" berkas") : L.T("Berkas"); }
                         else it.Type = "Folder";
@@ -422,7 +428,9 @@ namespace LiquidMac
 
         private void ApplyView()
         {
-            List<FinderItem> v = _query.Length == 0 ? new List<FinderItem>(_items) : _items.FindAll(delegate (FinderItem i) { return i.Name.IndexOf(_query, StringComparison.CurrentCultureIgnoreCase) >= 0; });
+            string[] words = Words(_query);
+            List<FinderItem> v = words.Length == 0 ? new List<FinderItem>(_items) : _items.FindAll(delegate (FinderItem i) { return NameMatch(LeafOf(i.Path), words); });
+            if (words.Length > 0) v.AddRange(_found);   // hasil dari subfolder
             v.Sort(SortCmp());
             _view = v;
             _hoverIdx = -1;
@@ -434,6 +442,7 @@ namespace LiquidMac
             switch (_sortKey)
             {
                 case "date": cmp = delegate (FinderItem a, FinderItem b) { return a.Modified.CompareTo(b.Modified); }; break;
+                case "created": cmp = delegate (FinderItem a, FinderItem b) { return a.Created.CompareTo(b.Created); }; break;
                 case "size": cmp = delegate (FinderItem a, FinderItem b) { return a.Size.CompareTo(b.Size); }; break;
                 case "type": cmp = delegate (FinderItem a, FinderItem b) { return string.Compare(a.Type, b.Type, StringComparison.CurrentCultureIgnoreCase); }; break;
                 default: cmp = delegate (FinderItem a, FinderItem b) { return NaturalCompare(a.Name, b.Name); }; break;
@@ -485,6 +494,7 @@ namespace LiquidMac
             if (_hoverShown != _hoverIdx) { _hoverShown = _hoverIdx; _hoverA = 0; }
             if (_hoverIdx >= 0 && _hoverA < 1) { _hoverA = Math.Min(1, _hoverA + 0.18f); inv = true; }
             if (Math.Abs(_colX - _colXT) > 0.5f) { _colX += (_colXT - _colX) * 0.22f; inv = true; } else _colX = _colXT;
+            if (DrainSearch()) inv = true;
             SyncDoc();
             if (inv) Invalidate();
         }
@@ -707,6 +717,7 @@ namespace LiquidMac
             using (SolidBrush b = new SolidBrush(CMain)) g.FillRectangle(b, 0, 0, W, H);
             DrawSidebar(g, p, H);
             DrawToolbar(g, p, W);
+            DrawTabs(g, p, W);
             DrawContent(g);
             DrawPathBar(g, p, W, H);
             if (_qlPath != null) DrawQuickLook(g, W, H);
@@ -792,14 +803,18 @@ namespace LiquidMac
             ToolBtn(g, "back", "", ref x, cy, _back.Count > 0);
             ToolBtn(g, "fwd", "", ref x, cy, _fwd.Count > 0);
             x += Ui.Pf(8);
-            using (SolidBrush tb = new SolidBrush(CText)) g.DrawString(Fit(g, Title(_path ?? ""), _ft, Ui.Pf(320)), _ft, tb, x, cy - _ft.GetHeight(g) / 2f);
             // mode tampilan (segmen)
             Rectangle s = SearchRect;
             float segW = Ui.Pf(96), segH = Ui.Pf(26);
             RectangleF seg = new RectangleF(s.Left - Ui.Pf(16) - segW, cy - segH / 2f, segW, segH);
+            // tab baru & urutan (disembunyikan bila jendela terlalu sempit)
+            float right = seg.X - Ui.Pf(8), bx = right - Ui.Pf(64);
+            if (bx > x + Ui.Pf(60)) { right = bx; ToolBtn(g, "newtab", "\uE710", ref bx, cy, true); ToolBtn(g, "sort", "\uE8CB", ref bx, cy, true); }
+            float titleW = right - x - Ui.Pf(8) - (_arc != null ? Ui.Pf(84) : 0);
+            if (titleW > Ui.Pf(24)) using (SolidBrush tb = new SolidBrush(CText)) g.DrawString(Fit(g, Title(_path ?? ""), _ft, Math.Min(Ui.Pf(320), titleW)), _ft, tb, x, cy - _ft.GetHeight(g) / 2f);
             if (_arc != null)
             {
-                RectangleF eb = new RectangleF(seg.X - Ui.Pf(92), cy - segH / 2f, Ui.Pf(80), segH);
+                RectangleF eb = new RectangleF(right - Ui.Pf(84), cy - segH / 2f, Ui.Pf(80), segH);
                 using (GraphicsPath ep = Glass.Round(eb, Ui.Pf(6))) using (SolidBrush ebb = new SolidBrush(_hoverTool == "extract" ? CAccent : Color.FromArgb(54, 54, 62))) g.FillPath(ebb, ep);
                 using (SolidBrush tb2 = new SolidBrush(CText)) using (StringFormat esf = new StringFormat()) { esf.Alignment = esf.LineAlignment = StringAlignment.Center; g.DrawString(L.T("Ekstrak"), _fs, tb2, eb, esf); }
                 _tools["extract"] = eb;
@@ -852,7 +867,7 @@ namespace LiquidMac
             if (nt < 1) using (SolidBrush fade = new SolidBrush(Color.FromArgb((int)(220 * (1 - nt)), CMain))) g.FillRectangle(fade, c);   // memudar masuk
             if (_view.Count == 0)
                 using (SolidBrush b = new SolidBrush(CDim)) using (StringFormat sf = new StringFormat())
-                { sf.Alignment = sf.LineAlignment = StringAlignment.Center; g.DrawString(_query.Length > 0 ? L.T("Tidak ada yang cocok dengan “") + _query + "”" : L.T("Folder ini kosong"), _f, b, c, sf); }
+                { sf.Alignment = sf.LineAlignment = StringAlignment.Center; g.DrawString(Searching ? L.T("Mencari…") : _query.Length > 0 ? L.T("Tidak ada yang cocok dengan “") + _query + "”" : L.T("Folder ini kosong"), _f, b, c, sf); }
             if (_band)
             {
                 RectangleF br = BandRect();
@@ -997,11 +1012,13 @@ namespace LiquidMac
         {
             _heads.Clear();
             // kolom
-            float nameW = c.Width - Ui.Pf(420);
-            string[] heads = { L.T("Nama"), L.T("Tanggal Diubah"), L.T("Ukuran"), L.T("Jenis") };
-            string[] keys = { "name", "date", "size", "type" };
-            float[] xs = { c.Left + Ui.Pf(14), c.Left + nameW, c.Left + nameW + Ui.Pf(170), c.Left + nameW + Ui.Pf(270) };
-            float[] ws = { nameW - Ui.Pf(20), Ui.Pf(160), Ui.Pf(90), Ui.Pf(140) };
+            // Tanggal Dibuat punya kolom sendiri di jendela lebar; di jendela sempit ia menggantikan Tanggal Diubah saat dipakai mengurutkan
+            bool wide = c.Width >= Ui.P(1000), byMade = !wide && _sortKey == "created";
+            float ex = wide ? Ui.Pf(170) : 0, nameW = c.Width - Ui.Pf(420) - ex;
+            string[] heads = { L.T("Nama"), byMade ? L.T("Tanggal Dibuat") : L.T("Tanggal Diubah"), L.T("Ukuran"), L.T("Jenis"), L.T("Tanggal Dibuat") };
+            string[] keys = { "name", byMade ? "created" : "date", "size", "type", "created" };
+            float[] xs = { c.Left + Ui.Pf(14), c.Left + nameW, c.Left + nameW + ex + Ui.Pf(170), c.Left + nameW + ex + Ui.Pf(270), c.Left + nameW + Ui.Pf(170) };
+            float[] ws = { nameW - Ui.Pf(20), Ui.Pf(160), Ui.Pf(90), Ui.Pf(140), Ui.Pf(160) };
             for (int i = 0; i < _view.Count; i++)
             {
                 RectangleF r = ItemRect(i);
@@ -1017,8 +1034,18 @@ namespace LiquidMac
                 if (t != null) DrawThumb(g, it, ThumbSize, t, ir.X + (ir.Width - t.Width) / 2f, ir.Y + (ir.Height - t.Height) / 2f); else DrawFallbackIcon(g, it, ir);
                 using (SolidBrush tb = new SolidBrush(sel ? Color.White : CText)) using (SolidBrush db = new SolidBrush(sel ? Color.FromArgb(225, 235, 255) : CDim))
                 {
-                    if (_renamePath != it.Path) g.DrawString(Fit(g, it.Name, _f, ws[0] - Ui.Pf(30)), _f, tb, xs[0] + Ui.Pf(28), ty);
-                    g.DrawString(it.Modified.ToString("d MMM yyyy HH.mm", L.Culture), _f, db, xs[1], ty);
+                    if (_renamePath != it.Path)
+                    {
+                        string nm = Fit(g, it.Name, _f, ws[0] - Ui.Pf(30)), wh = WhereOf(it);
+                        g.DrawString(nm, _f, tb, xs[0] + Ui.Pf(28), ty);
+                        if (wh.Length > 0)   // hasil pencarian: tampilkan subfoldernya
+                        {
+                            float nw = g.MeasureString(nm, _f).Width + Ui.Pf(6), room = ws[0] - Ui.Pf(30) - nw;
+                            if (room > Ui.Pf(50)) g.DrawString(Fit(g, wh, _fs, room), _fs, db, xs[0] + Ui.Pf(28) + nw, r.Y + (r.Height - _fs.GetHeight(g)) / 2f);
+                        }
+                    }
+                    if (wide) g.DrawString(it.Created.ToString("d MMM yyyy HH.mm", L.Culture), _f, db, xs[4], ty);
+                    g.DrawString((byMade ? it.Created : it.Modified).ToString("d MMM yyyy HH.mm", L.Culture), _f, db, xs[1], ty);
                     g.DrawString(it.IsDir ? "--" : Human(it.Size), _f, db, xs[2], ty);
                     g.DrawString(Fit(g, it.Type, _f, ws[3]), _f, db, xs[3], ty);
                 }
@@ -1027,7 +1054,7 @@ namespace LiquidMac
             RectangleF hr = new RectangleF(c.Left, c.Top, c.Width, Ui.Pf(26));
             using (SolidBrush hb = new SolidBrush(CMain)) g.FillRectangle(hb, hr);
             using (Pen ln = new Pen(CLine)) g.DrawLine(ln, hr.Left, hr.Bottom - 1, hr.Right, hr.Bottom - 1);
-            for (int k = 0; k < 4; k++)
+            for (int k = 0; k < (wide ? 5 : 4); k++)
             {
                 bool on = _sortKey == keys[k];
                 using (SolidBrush b = new SolidBrush(on ? CText : CDim)) g.DrawString(heads[k] + (on ? (_sortDesc ? "  ▾" : "  ▴") : ""), on ? _fsb : _fs, b, xs[k], hr.Y + Ui.Pf(6));
@@ -1043,7 +1070,11 @@ namespace LiquidMac
             using (Pen ln = new Pen(CLine)) g.DrawLine(ln, b.Left, b.Top, b.Right, b.Top);
             if (_path == null) return;
             List<string> parts = new List<string>();
-            for (DirectoryInfo d = new DirectoryInfo(_path); d != null; d = d.Parent) parts.Insert(0, d.FullName);
+            for (DirectoryInfo d = new DirectoryInfo(BarPath()); d != null; d = d.Parent) parts.Insert(0, d.FullName);
+            // jalur panjang: buang bagian depan agar tidak menimpa status di kanan
+            float need = 0; List<float> pw = new List<float>();
+            foreach (string pt in parts) { float w1 = g.MeasureString(Title(pt), _fs).Width + Ui.Pf(16); pw.Add(w1); need += w1; }
+            while (parts.Count > 1 && need > b.Width - Ui.Pf(250)) { need -= pw[0]; pw.RemoveAt(0); parts.RemoveAt(0); }
             float x = b.Left + Ui.Pf(12), ty = b.Top + (BarH - _fs.GetHeight(g)) / 2f;
             using (SolidBrush tb = new SolidBrush(CText)) using (SolidBrush db = new SolidBrush(CDim))
                 for (int i = 0; i < parts.Count; i++)
@@ -1061,6 +1092,7 @@ namespace LiquidMac
             string st = (_sel.Count > 0 ? _sel.Count + L.T(" dari ") : "") + _view.Count + L.T(" item");
             bool toast = _toast != null && (DateTime.Now - _toastAt).TotalMilliseconds < 1600;
             try { DriveInfo d = new DriveInfo(Path.GetPathRoot(_path)); if (d.IsReady) st += ", " + Human(d.AvailableFreeSpace) + L.T(" tersedia"); } catch { }
+            if (_query.Length > 0 && _job != null) { if (Searching) st = L.T("Mencari…") + " " + _view.Count + L.T(" item"); else if (_job.Capped) st = _view.Count + "+" + L.T(" item"); }
             if (toast) st = _toast + " ✓";
             if (_busyMsg != null) st = _busyMsg;
             SizeF ss = g.MeasureString(st, _fs);
@@ -1270,6 +1302,7 @@ namespace LiquidMac
             op.pTo = dest == null ? null : dest + "\0\0";
             op.fFlags = (ushort)(func == FO_DELETE ? 0x0040 /* ALLOWUNDO */ : 0x0040 | 0x0008 /* RENAMEONCOLLISION */);
             SHFileOperation(ref op);
+            PruneFound();
             _dirty = true;
         }
 
@@ -1363,7 +1396,7 @@ namespace LiquidMac
             if (commit && nn.Length > 0 && nn != Path.GetFileName(oldP))
             {
                 string np = Path.Combine(Path.GetDirectoryName(oldP), nn);
-                try { if (Directory.Exists(oldP)) Directory.Move(oldP, np); else File.Move(oldP, np); Load(); SelectOnly(IndexOfPath(np)); }
+                try { if (Directory.Exists(oldP)) Directory.Move(oldP, np); else File.Move(oldP, np); FoundRenamed(oldP, np); Load(); SelectOnly(IndexOfPath(np)); }
                 catch (Exception ex) { MessageBox.Show(this, L.T("Tidak bisa mengganti nama: ") + ex.Message, "Finder"); }
             }
             Invalidate();
@@ -1397,7 +1430,8 @@ namespace LiquidMac
                 Menus.Add(m, L.T("Buka"), delegate { foreach (FinderItem x in _view) if (_sel.Contains(x.Path)) { OpenItem(x); break; } });
                 if (!it.IsDir && PhotosLauncher.IsMedia(it.Path)) Menus.Add(m, L.T("Buka dengan Foto"), delegate { PhotosLauncher.Open(it.Path); });
                 if (!it.IsDir) Menus.Add(m, L.T("Buka Dengan…"), delegate { Shell.Run("rundll32.exe", "shell32.dll,OpenAs_RunDLL " + it.Path); });
-                if (it.IsDir) Menus.Add(m, L.T("Buka di Jendela Baru"), delegate { OpenAt(it.Path); });
+                if (it.IsDir) { Menus.Add(m, L.T("Buka di Tab Baru"), delegate { AddTab(it.Path); }); Menus.Add(m, L.T("Buka di Jendela Baru"), delegate { OpenWindow(it.Path); }); }
+                if (WhereOf(it).Length > 0) Menus.Add(m, L.T("Tampilkan di Foldernya"), delegate { RevealItem(it.Path); });
                 if (!it.IsDir && ArchiveFs.IsArchive(it.Path)) Menus.Add(m, L.T("Ekstrak di Sini"), delegate { ExtractHere(it.Path); });
                 Menus.Add(m, L.T("Lihat Sekilas (Spasi)"), delegate { OpenQuickLook(it); });
                 Menus.Sep(m);
@@ -1415,15 +1449,15 @@ namespace LiquidMac
             else
             {
                 Menus.Add(m, L.T("Folder Baru"), delegate { NewFolder(); });
+                Menus.Add(m, L.T("Tab Baru"), delegate { AddTab(_path); });
                 ToolStripMenuItem paste = Menus.Add(m, L.T("Tempel"), delegate { Paste(); });
                 try { paste.Enabled = Clipboard.ContainsFileDropList(); } catch { }
                 Menus.Sep(m);
                 Menus.Add(m, L.T("Tampilan Ikon"), delegate { SetMode("icon"); });
                 Menus.Add(m, L.T("Tampilan Daftar"), delegate { SetMode("list"); });
                 Menus.Add(m, L.T("Tampilan Kolom"), delegate { SetMode("column"); });
-                Menus.Add(m, L.T("Urutkan: Nama"), delegate { SetSort("name"); });
-                Menus.Add(m, L.T("Urutkan: Tanggal"), delegate { SetSort("date"); });
-                Menus.Add(m, L.T("Urutkan: Ukuran"), delegate { SetSort("size"); });
+                Menus.Sep(m);
+                SortItems(m, "Urutkan: ");
                 Menus.Sep(m);
                 Menus.Add(m, L.T("Buka di Terminal"), delegate { try { ProcessStartInfo si = new ProcessStartInfo("wt.exe", "-d \"" + _path + "\""); si.UseShellExecute = true; Process.Start(si); } catch { Shell.Run("cmd.exe", "/k cd /d \"" + _path + "\""); } });
                 Menus.Add(m, L.T("Buka di Explorer"), delegate { Shell.Run("explorer.exe", "\"" + _path + "\""); });
@@ -1442,7 +1476,7 @@ namespace LiquidMac
         }
 
         private void SetMode(string mode) { if (_mode == mode) return; _mode = mode; _scroll = _scrollT = 0; _navAt = DateTime.Now; _colRoot = _path; _colX = _colXT = 0; Settings.SetS("FinderView", mode); Invalidate(); }
-        private void SetSort(string key) { if (_sortKey == key) _sortDesc = !_sortDesc; else { _sortKey = key; _sortDesc = key == "date" || key == "size"; } Settings.SetS("FinderSort", _sortKey); Settings.Set("FinderSortDesc", _sortDesc); _colCache.Clear(); ApplyView(); Invalidate(); }
+        private void SetSort(string key) { if (_sortKey == key) _sortDesc = !_sortDesc; else { _sortKey = key; _sortDesc = key == "date" || key == "created" || key == "size"; } Settings.SetS("FinderSort", _sortKey); Settings.Set("FinderSortDesc", _sortDesc); _colCache.Clear(); ApplyView(); Invalidate(); }
 
         // ---------- mouse ----------
         protected override void OnMouseMove(MouseEventArgs e)
@@ -1479,11 +1513,13 @@ namespace LiquidMac
         {
             base.OnMouseDown(e);
             if (_busy) return;
+            _pressAt = DateTime.Now;
             if (_renamePath != null) EndRename(true);
             if (_qlPath != null) { CloseQuickLook(); return; }
             if (!_search.Bounds.Contains(e.Location) && _search.ContainsFocus) Unfocus();
             if (e.Button == MouseButtons.XButton1) { GoBack(); return; }
             if (e.Button == MouseButtons.XButton2) { GoFwd(); return; }
+            if (e.Button == MouseButtons.Middle) { MiddleClick(e.Location); return; }
             int lh = LightHit(e.Location);
             if (lh >= 0 && e.Button == MouseButtons.Left)
             {
@@ -1498,6 +1534,10 @@ namespace LiquidMac
                 if (tool == "back") GoBack(); else if (tool == "fwd") GoFwd();
                 else if (tool == "extract") { if (_arc != null) ExtractHere(_arc.File); }
                 else if (tool.StartsWith("mode_")) SetMode(tool.Substring(5));
+                else if (tool == "newtab") AddTab(_path);
+                else if (tool == "sort") { RectangleF sb = _tools["sort"]; ShowSortMenu(new Point((int)sb.Left, (int)sb.Bottom + Ui.P(4))); }
+                else if (tool.StartsWith("tabx")) CloseTab(TabAt(e.Location));
+                else if (tool.StartsWith("tab")) SwitchTab(TabAt(e.Location));
                 return;
             }
             foreach (KeyValuePair<string, RectangleF> kv in _crumbs) if (kv.Value.Contains(e.Location)) { Navigate(kv.Key, true); return; }
@@ -1506,7 +1546,7 @@ namespace LiquidMac
                 if (kv.Value.Contains(e.Location))
                 {
                     if (kv.Key.StartsWith("shell:")) Shell.Run("explorer.exe", kv.Key);
-                    else if (e.Button == MouseButtons.Right) { ContextMenuStrip m = Menus.Create(); string t = kv.Key; Menus.Add(m, L.T("Buka di Jendela Baru"), delegate { OpenAt(t); }); Menus.Add(m, L.T("Buka di Explorer"), delegate { Shell.Run("explorer.exe", "\"" + t + "\""); }); m.Show(this, e.Location); }
+                    else if (e.Button == MouseButtons.Right) { ContextMenuStrip m = Menus.Create(); string t = kv.Key; Menus.Add(m, L.T("Buka di Tab Baru"), delegate { AddTab(t); }); Menus.Add(m, L.T("Buka di Jendela Baru"), delegate { OpenWindow(t); }); Menus.Add(m, L.T("Buka di Explorer"), delegate { Shell.Run("explorer.exe", "\"" + t + "\""); }); m.Show(this, e.Location); }
                     else { _colRoot = kv.Key; Navigate(kv.Key, true); }
                     return;
                 }
@@ -1604,6 +1644,7 @@ namespace LiquidMac
         {
             int i = HitItem(p);
             if (i >= 0 && _view[i].IsDir) return _view[i].Path;
+            int tb = TabAt(p); if (tb >= 0 && tb != _tab) return _tabs[tb].Path;   // jatuhkan di tab lain = pindah ke folder tab itu
             foreach (KeyValuePair<string, RectangleF> kv in _sideHits) if (kv.Value.Contains(p) && Directory.Exists(kv.Key)) return kv.Key;
             return _path;
         }
@@ -1612,6 +1653,12 @@ namespace LiquidMac
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             if (_busy) return true;
+            if ((_rename == null || !_rename.ContainsFocus) && (keyData & Keys.Control) != 0 && (keyData & Keys.Alt) == 0)
+            {
+                Keys tk = keyData & Keys.KeyCode;
+                if (tk == Keys.T && (keyData & Keys.Shift) == 0) { Unfocus(); AddTab(_path); return true; }
+                if (tk == Keys.Tab && _tabs.Count > 1) { Unfocus(); SwitchTab((_tab + ((keyData & Keys.Shift) != 0 ? _tabs.Count - 1 : 1)) % _tabs.Count); return true; }
+            }
             if (_search.ContainsFocus || (_rename != null && _rename.ContainsFocus)) return base.ProcessCmdKey(ref msg, keyData);
             Keys k = keyData & Keys.KeyCode; bool ctrl = (keyData & Keys.Control) != 0, shift = (keyData & Keys.Shift) != 0, alt = (keyData & Keys.Alt) != 0;
             if (_qlPath != null && (k == Keys.Space || k == Keys.Escape)) { CloseQuickLook(); return true; }
@@ -1627,8 +1674,8 @@ namespace LiquidMac
             if (ctrl && k == Keys.X) { CopySel(true); return true; }
             if (ctrl && k == Keys.V) { Paste(); return true; }
             if (ctrl && shift && k == Keys.N) { NewFolder(); return true; }
-            if (ctrl && k == Keys.N) { OpenAt(_path); return true; }
-            if (ctrl && k == Keys.W) { Close(); return true; }
+            if (ctrl && k == Keys.N) { OpenWindow(_path); return true; }
+            if (ctrl && k == Keys.W) { CloseTab(_tab); return true; }
             if (ctrl && k == Keys.D1) { SetMode("icon"); return true; }
             if (ctrl && k == Keys.D2) { SetMode("list"); return true; }
             if (ctrl && k == Keys.D3) { SetMode("column"); return true; }
@@ -1703,6 +1750,8 @@ namespace LiquidMac
                     b.Save(Path.Combine(dir, n));
                 }
             };
+            string plus = Environment.GetEnvironmentVariable("LM_FINDERPLUS");
+            if (plus != null) { f.TestPlus(plus, dir, shot); f.Close(); return; }
             string foto = Path.Combine(home, "Foto"), dok = Path.Combine(home, "Dokumen");
             if (!Directory.Exists(foto)) foto = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
             f.SetMode("icon"); f.Navigate(foto, true); f.SelectOnly(1); shot("finder-icon.png");
@@ -1850,7 +1899,7 @@ namespace LiquidMac
             Invalidate();
         }
 
-        protected override void OnActivated(EventArgs e) { base.OnActivated(e); Invalidate(); }
+        protected override void OnActivated(EventArgs e) { base.OnActivated(e); _lastActive = this; Invalidate(); }
         protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); _deactAt = DateTime.Now; Invalidate(); }
     }
 }

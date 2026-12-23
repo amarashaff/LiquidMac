@@ -249,7 +249,7 @@ namespace LiquidMac
             if (_glowBmp == null || _glowBmp.Width < bw || _glowBmp.Height < bh)
             {
                 int nw = Math.Max(bw, _glowBmp == null ? 0 : _glowBmp.Width), nh = Math.Max(bh, _glowBmp == null ? 0 : _glowBmp.Height);
-                if (_glowBmp != null) _glowBmp.Dispose();
+                if (_glowBmp != null) { _glowBmp.Dispose(); _glowBmp = null; }   // bila pembuatan di bawah gagal, frame berikutnya mencoba lagi
                 _glowBmp = new Bitmap(nw, nh, PixelFormat.Format32bppPArgb);
             }
             // tabel falloff per 1/4 piksel: badan cahaya melebar + garis tepi tipis yang terang

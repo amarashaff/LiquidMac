@@ -756,6 +756,16 @@ namespace LiquidMac
             m["Latar belakang"] = "Background";
             m["Pengaturan Windows"] = "Windows Settings";
             m["Alt+Space (atau ikon kaca pembesar di bilah atas) membuka pencarian ala macOS: aplikasi, dokumen & folder (indeks Windows Search), pengaturan, kalkulator, dan web. Bila Alt+Space sudah dipakai aplikasi lain, dipakai Ctrl+Space."] = "Alt+Space (or the magnifier icon in the menu bar) opens macOS-style search: apps, documents & folders (Windows Search index), settings, calculator, and web. If Alt+Space is taken by another app, Ctrl+Space is used.";
+            m["Tab Baru"] = "New Tab";
+            m["Buka di Tab Baru"] = "Open in New Tab";
+            m["Tampilkan di Foldernya"] = "Show in Enclosing Folder";
+            m["Mencari…"] = "Searching…";
+            m["Tanggal Dibuat"] = "Date Created";
+            m["Menaik"] = "Ascending";
+            m["Menurun"] = "Descending";
+            m["Urutkan: Tanggal Diubah"] = "Sort by: Date Modified";
+            m["Urutkan: Tanggal Dibuat"] = "Sort by: Date Created";
+            m["Urutkan: Jenis"] = "Sort by: Kind";
             return m;
         }
     }

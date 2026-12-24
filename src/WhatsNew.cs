@@ -26,6 +26,16 @@ namespace LiquidMac
         // Tambahkan baris baru di ATAS pada setiap rilis yang terasa oleh pengguna (fix = true untuk perbaikan bug).
         // Rilis tanpa baris di sini tidak memunculkan popup.
         private static readonly Item[] Notes = {
+            new Item("1.7.79", true, "Tetap ringan berhari-hari", "Jendela yang sudah ditutup tidak lagi menyisakan beban di latar belakang.",
+                "Stays light for days", "Closed windows no longer leave work running in the background."),
+            new Item("1.7.79", true, "Finder lebih aman", "Delete dua kali di tampilan kolom tidak lagi membuang folder yang sedang dibuka, dan hasil pencarian tidak pindah tanpa sengaja.",
+                "Safer Finder", "Pressing Delete twice in column view no longer removes the open folder, and search results don't move by accident."),
+            new Item("1.7.79", true, "Bilah menu untuk Finder", "Menu File, Edit, dan Window kini bekerja pada jendela Finder, bukan pada aplikasi sebelumnya.",
+                "Menu bar works with Finder", "The File, Edit, and Window menus now act on the Finder window, not the previous app."),
+            new Item("1.7.79", true, "Pin Dock aplikasi Store", "Ikon tetap ada setelah aplikasinya diperbarui.",
+                "Dock pins for Store apps", "Icons stay in place after the app updates."),
+            new Item("1.7.79", true, "Kata sandi Wi-Fi yang salah", "Kini ditanyakan lagi, tidak tersimpan diam-diam.",
+                "Wrong Wi-Fi password", "You're asked again instead of it being saved silently."),
             new Item("1.7.77", false, "Urutan per folder di Finder", "Tiap folder mengingat urutannya sendiri.",
                 "Per-folder sorting in Finder", "Each folder remembers its own sort order."),
             new Item("1.7.77", true, "Urutan Tanggal Diubah", "Folder yang isinya baru berubah kini naik ke atas, termasuk perubahan di subfolder.",

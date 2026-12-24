@@ -173,6 +173,9 @@ namespace LiquidMac
             }
         }
 
+        // Dipanggil berkala: habisnya waktu diketahui walau notch sedang tidak digambar.
+        public static void Check() { if (_running && _end <= DateTime.Now) { TimeSpan l = Left; } }
+
         public static void Set(int minutes) { _running = false; _total = _left = TimeSpan.FromMinutes(minutes); }
         public static void Toggle()
         {

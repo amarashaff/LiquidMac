@@ -177,6 +177,13 @@ namespace LiquidMac
             return res.Trim().Length > 0 ? res.Trim() : L.T("Tidak bisa terhubung.");
         }
 
+        // Hapus profil yang baru dibuat bila gagal tersambung, supaya kata sandinya ditanyakan lagi.
+        public static void Forget(string ssid)
+        {
+            if (ssid.IndexOfAny(new char[] { '*', '?', '"' }) >= 0) return;   // netsh menganggapnya pola nama
+            Netsh("wlan delete profile name=\"" + ssid + "\" interface=\"" + Iface + "\"");
+        }
+
         public static void Disconnect() { Netsh("wlan disconnect interface=\"" + Iface + "\""); }
     }
 
@@ -502,7 +509,7 @@ namespace LiquidMac
         private float PaintAll(Graphics g, bool measureOnly)
         {
             Crisp(g);
-            if (!measureOnly) { _hits.Clear(); _rows.Clear(); }
+            if (!measureOnly) { _hits.Clear(); _rows.Clear(); _volBar = _briBar = RectangleF.Empty; }   // penggeser dari panel sebelumnya jangan ikut menangkap klik
             float W = Width, pad = Ui.Pf(14), x = pad, y = pad, cw = W - pad * 2;
             SolidBrush white = new SolidBrush(Color.FromArgb(250, 255, 255, 255));
             SolidBrush soft = new SolidBrush(Color.FromArgb(185, 235, 235, 245));
@@ -592,7 +599,7 @@ namespace LiquidMac
                     Txt(g, name, _t, white, x + Ui.Pf(38), y + Ui.Pf(6));
                     float rx = x + cw - Ui.Pf(8);
                     if (n.Secured) { Glyphs.Draw(g, Glyphs.Lock, _glS, soft, new RectangleF(rx - Ui.Pf(16), y + Ui.Pf(8), Ui.Pf(16), Ui.Pf(16))); rx -= Ui.Pf(22); }
-                    if (n.Known) { SizeF ks = g.MeasureString("tersimpan", _s); Txt(g, "tersimpan", _s, soft, rx - ks.Width, y + Ui.Pf(8)); }
+                    if (n.Known) { SizeF ks = g.MeasureString(L.T("tersimpan"), _s); Txt(g, L.T("tersimpan"), _s, soft, rx - ks.Width, y + Ui.Pf(8)); }
                     WifiNet nn = n;
                     Hit(r, delegate { Join(nn); });
                 }
@@ -626,6 +633,7 @@ namespace LiquidMac
             {
                 string err = Wifi.Connect(n, pass);
                 if (err == null) { for (int i = 0; i < 10; i++) { Thread.Sleep(1000); Wifi.RefreshStatus(); if (Wifi.Connected && Wifi.Ssid == n.Ssid) break; } }
+                if (pass != null && !(Wifi.Connected && Wifi.Ssid == n.Ssid)) Wifi.Forget(n.Ssid);
                 string msg = err ?? (Wifi.Connected && Wifi.Ssid == n.Ssid ? null : L.T("Belum terhubung ke ") + n.Ssid + L.T(". Periksa kata sandi."));
                 try { BeginInvoke((Action)delegate { _status = msg; StartScan(); FitHeight(); Invalidate(); }); } catch { }
             });
@@ -719,8 +727,8 @@ namespace LiquidMac
                     {
                         RectangleF r = new RectangleF(x + i * sw + Ui.Pf(3), y + Ui.Pf(3), sw - Ui.Pf(6), Ui.Pf(26));
                         if (i == mode) using (GraphicsPath p = Glass.Round(r, Ui.Pf(8))) using (SolidBrush b = new SolidBrush(Color.FromArgb(255, 10, 132, 255))) g.FillPath(b, p);
-                        SizeF ts = g.MeasureString(PowerMode.Names[i], _s);
-                        Txt(g, PowerMode.Names[i], _s, white, r.X + (r.Width - ts.Width) / 2, r.Y + (r.Height - ts.Height) / 2);
+                        string pn = L.T(PowerMode.Names[i]); SizeF ts = g.MeasureString(pn, _s);
+                        Txt(g, pn, _s, white, r.X + (r.Width - ts.Width) / 2, r.Y + (r.Height - ts.Height) / 2);
                         int mi = i;
                         Hit(r, delegate { PowerMode.Current = mi; Invalidate(); });
                     }

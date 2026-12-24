@@ -232,8 +232,8 @@ namespace LiquidMac
                 int bw = Math.Max(2, (int)Math.Ceiling(w)), bh = Math.Max(2, (int)Math.Ceiling(h));
                 if (_lavaBmp == null || _lavaBmp.Width != bw || _lavaBmp.Height != bh)
                 {
-                    if (_lavaBmp != null) _lavaBmp.Dispose();
-                    _lavaBmp = new Bitmap(bw, bh, PixelFormat.Format32bppPArgb); _lavaBuf = new int[bw * bh];
+                    if (_lavaBmp != null) { _lavaBmp.Dispose(); _lavaBmp = null; }   // bila pembuatan di bawah gagal, frame berikutnya mencoba lagi
+                    _lavaBuf = new int[bw * bh]; _lavaBmp = new Bitmap(bw, bh, PixelFormat.Format32bppPArgb);
                 }
                 int n = LavaB.GetLength(0);
                 float[] bx = new float[n], by = new float[n], br = new float[n];
@@ -416,7 +416,7 @@ namespace LiquidMac
             if (_dockGlowBmp == null || _dockGlowBmp.Width < bw || _dockGlowBmp.Height < bh)
             {
                 int nw = Math.Max(bw, _dockGlowBmp == null ? 0 : _dockGlowBmp.Width), nh = Math.Max(bh, _dockGlowBmp == null ? 0 : _dockGlowBmp.Height);
-                if (_dockGlowBmp != null) _dockGlowBmp.Dispose();
+                if (_dockGlowBmp != null) { _dockGlowBmp.Dispose(); _dockGlowBmp = null; }
                 _dockGlowBmp = new Bitmap(nw, nh, PixelFormat.Format32bppPArgb);
             }
             // falloff sama dengan cahaya notch: badan cahaya melebar + garis tepi tipis yang terang

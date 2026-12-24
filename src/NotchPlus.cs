@@ -308,7 +308,8 @@ namespace LiquidMac
         private void ClipChanged()
         {
             if (!OnClip) return;
-            if (Environment.TickCount - _clipSelfUntil < 0) return;   // perubahan dari kita sendiri
+            int self = _clipSelfUntil - Environment.TickCount;
+            if (self > 0 && self < 5000) return;   // perubahan dari kita sendiri (batas atas: TickCount berputar tiap ~50 hari)
             if (_clipT == null)
             {
                 _clipT = new System.Windows.Forms.Timer(); _clipT.Interval = 150;
@@ -447,6 +448,7 @@ namespace LiquidMac
         // =====================================================================
         private static double _sLat = double.NaN, _sLon;
         private static string _sPlace = "";
+        private static volatile int _sLocVer; private int _sVer = -1;
         private static volatile bool _sBusy;
         private static DateTime _sTry = DateTime.MinValue;
         private DateTime[] _sTimes, _sTomorrow;
@@ -454,7 +456,7 @@ namespace LiquidMac
         private static readonly string[] SalatId = { "Subuh", "Dzuhur", "Ashar", "Maghrib", "Isya" };
         private static string LocFile { get { return Path.Combine(Log.Dir, "salat-lokasi.txt"); } }
 
-        internal static void SalatSetLocation(double lat, double lon, string place) { _sLat = lat; _sLon = lon; _sPlace = place ?? ""; }
+        internal static void SalatSetLocation(double lat, double lon, string place) { _sLat = lat; _sLon = lon; _sPlace = place ?? ""; _sLocVer++; }
 
         private static void SalatLoc(bool force)
         {
@@ -573,7 +575,7 @@ namespace LiquidMac
         {
             if (double.IsNaN(_sLat)) { SalatLoc(false); if (double.IsNaN(_sLat)) { SalatLoc(true); return false; } }
             DateTime now = DateTime.Now;
-            if (_sTimes == null || _sDay != now.Date) { _sDay = now.Date; _sTimes = SalatFor(now); _sTomorrow = SalatFor(now.AddDays(1)); }
+            if (_sTimes == null || _sDay != now.Date || _sVer != _sLocVer) { _sVer = _sLocVer; _sDay = now.Date; _sTimes = SalatFor(now); _sTomorrow = SalatFor(now.AddDays(1)); }
             return true;
         }
 
@@ -708,8 +710,9 @@ namespace LiquidMac
         // =====================================================================
         // 5) UNDUHAN: pantau folder Unduhan (Chrome/Edge .crdownload, Firefox .part)
         // =====================================================================
-        private sealed class DlItem { public long Size; public double Rate; public int Seen; }
+        private sealed class DlItem { public long Size; public double Rate; public int Seen, Still; }
         private readonly Dictionary<string, DlItem> _dl = new Dictionary<string, DlItem>();
+        private readonly Dictionary<string, long> _dlOld = new Dictionary<string, long>();   // unduhan terbengkalai (tidak bertambah 10 menit) dan ukurannya
         private FileSystemWatcher _dlW;
         private volatile bool _dlPoke;
         private string _dlDir, _dlDone;
@@ -765,8 +768,11 @@ namespace LiquidMac
                 if (PartialBase(f) == null) continue;
                 now.Add(f);
                 DlItem it;
+                long sz = 0, was; try { sz = new FileInfo(f).Length; } catch { }
+                if (_dlOld.TryGetValue(f, out was)) { if (was == sz) continue; _dlOld.Remove(f); }   // jalan lagi: tampilkan lagi
                 if (!_dl.TryGetValue(f, out it)) { it = new DlItem(); _dl[f] = it; }
-                long sz = 0; try { sz = new FileInfo(f).Length; } catch { }
+                it.Still = it.Seen > 0 && sz == it.Size ? it.Still + 1 : 0;
+                if (it.Still > 1200) { _dl.Remove(f); _dlOld[f] = sz; continue; }   // dicek tiap 0,5 dtk
                 double r = Math.Max(0, (sz - it.Size) * 2.0);   // dipanggil tiap 0,5 dtk
                 it.Rate = it.Seen == 0 ? 0 : it.Rate * 0.6 + r * 0.4;
                 it.Size = sz; it.Seen++;

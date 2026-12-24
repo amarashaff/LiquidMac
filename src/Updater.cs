@@ -23,6 +23,12 @@ namespace LiquidMac
 
         public static bool Newer { get { return LatestTag != null && Parse(LatestTag) > Parse(Program.Version); } }
 
+        // Pembaruan otomatis ke satu rilis dicoba paling banyak 3 kali. Tanpa batas, rilis yang nomor versinya keliru atau exe yang
+        // tidak bisa diganti membuat LiquidMac mengunduh dan memulai ulang terus-menerus. Tombol "Periksa pembaruan" tidak dibatasi.
+        private static int Tries { get { string[] p = Settings.GetS("UpdateTries", "").Split('|'); int n; return p.Length == 2 && p[0] == LatestTag && int.TryParse(p[1], out n) ? n : 0; } }
+        public static bool GaveUp { get { return Tries >= 3; } }
+        public static void CountTry() { Settings.SetS("UpdateTries", LatestTag + "|" + (Tries + 1)); }
+
         // Cek di latar belakang; done dipanggil di thread UI lewat invoker.
         public static void Check(Control invoker, Action done)
         {
@@ -45,7 +51,7 @@ namespace LiquidMac
                         Status = Newer ? L.T("Versi baru ") + LatestTag + L.T(" tersedia.") : L.T("Sudah versi terbaru (") + Program.Version + ").";
                     }
                 }
-                catch (Exception ex) { Status = "Gagal memeriksa pembaruan."; Log.Write("update check: " + ex.Message); }
+                catch (Exception ex) { Status = L.T("Gagal memeriksa pembaruan."); Log.Write("update check: " + ex.Message); }
                 finally { _busy = false; }
                 try { if (done != null && invoker != null && invoker.IsHandleCreated) invoker.BeginInvoke(done); } catch { }
             });
@@ -77,14 +83,14 @@ namespace LiquidMac
                         "while (Get-Process -Id $p -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 300 }\r\n" +
                         "Move-Item -Force -LiteralPath '" + tmp.Replace("'", "''") + "' -Destination '" + exe.Replace("'", "''") + "'\r\n" +
                         "Unblock-File -LiteralPath '" + exe.Replace("'", "''") + "' -ErrorAction SilentlyContinue\r\n" +
-                        "Start-Process -FilePath '" + exe.Replace("'", "''") + "' -ArgumentList '--updated'\r\n");
+                        "Start-Process -FilePath '" + exe.Replace("'", "''") + "' -ArgumentList '--updated'\r\n", new UTF8Encoding(true));   // BOM: tanpa itu PowerShell 5.1 salah membaca nama folder beraksen
                     ProcessStartInfo psi = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps + "\"");
                     psi.UseShellExecute = false; psi.CreateNoWindow = true;
                     Process.Start(psi);
                     Log.Write("update: " + Program.Version + " -> " + LatestTag);
                     if (invoker != null && invoker.IsHandleCreated) invoker.BeginInvoke(exitApp);
                 }
-                catch (Exception ex) { Status = "Gagal memperbarui: " + ex.Message; Log.Write("update apply: " + ex.Message); _busy = false; }
+                catch (Exception ex) { Status = L.T("Gagal memperbarui: ") + ex.Message; Log.Write("update apply: " + ex.Message); _busy = false; }
             });
             t.IsBackground = true;
             t.Start();

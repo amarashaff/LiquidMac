@@ -264,6 +264,8 @@ namespace LiquidMac
             catch (Exception ex) { Log.Write("settings load: " + ex.Message); }
         }
 
+        public static bool PhotosProcess;   // proses ini aplikasi Foto (bukan LiquidMac utama)
+
         public static void Save()
         {
             try
@@ -278,7 +280,7 @@ namespace LiquidMac
                         foreach (string line in File.ReadAllLines(FilePath))
                         {
                             int i = line.IndexOf('=');
-                            if (i > 0) { string k = line.Substring(0, i).Trim(); if (!_v.ContainsKey(k)) _v[k] = line.Substring(i + 1).Trim(); }
+                            if (i > 0) { string k = line.Substring(0, i).Trim(); if (!_v.ContainsKey(k) || (k == "PhotosVolume" && !PhotosProcess)) _v[k] = line.Substring(i + 1).Trim(); }
                         }
                 }
                 catch { }
@@ -597,10 +599,10 @@ namespace LiquidMac
 
         private void AllocBitmap(int w, int h)
         {
-            Bw = Math.Max(1, w); Bh = Math.Max(1, h);
+            Bitmap nb = new Bitmap(Math.Max(1, w), Math.Max(1, h), PixelFormat.Format32bppPArgb);   // dibuat dulu: bila gagal, gambar lama tetap utuh dan dicoba lagi
             if (G != null) G.Dispose();
             if (Bmp != null) Bmp.Dispose();
-            Bmp = new Bitmap(Bw, Bh, PixelFormat.Format32bppPArgb);
+            Bmp = nb; Bw = nb.Width; Bh = nb.Height;
             Bmp.SetResolution(96f, 96f);
             G = Graphics.FromImage(Bmp);
             G.SmoothingMode = SmoothingMode.AntiAlias;
@@ -644,10 +646,22 @@ namespace LiquidMac
             if (AccentTint != 0) Native.EnableAcrylic(Handle, AccentTint);
             Reposition();
             SafeRender();
+            if (_timer != null) _timer.Dispose();
             _timer = new System.Windows.Forms.Timer();
             _timer.Interval = 16;
             _timer.Tick += delegate { Pump(); };
             _timer.Start();
+        }
+
+        // Overlay yang ditutup (traffic light milik jendela yang sudah ditutup, banner) harus mematikan timernya sendiri:
+        // timer yang masih jalan menahan form-nya di memori dan terus berdetak 60x per detik.
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _timer != null) { _timer.Dispose(); _timer = null; }
+            base.Dispose(disposing);
+            if (!disposing) return;
+            if (G != null) { G.Dispose(); G = null; }
+            if (Bmp != null) { Bmp.Dispose(); Bmp = null; }
         }
 
         protected override void OnVisibleChanged(EventArgs e)
@@ -763,16 +777,28 @@ namespace LiquidMac
             IntPtr fg = Native.GetForegroundWindow();
             if (fg == IntPtr.Zero) return false;
             uint pid; Native.GetWindowThreadProcessId(fg, out pid);
-            if (pid == _myPid) return false;
+            bool finder = pid == _myPid && FinderForm.Handles.Contains(fg);   // Finder LiquidMac: menu harus bekerja padanya, bukan pada aplikasi sebelumnya
+            if (pid == _myPid && !finder) return false;
             LastForeign = fg;
             string cls = Native.ClassOf(fg);
             string name;
-            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "CabinetWClass") name = "Finder";
+            if (finder || cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "CabinetWClass") name = "Finder";
             else name = NameOf(Native.ProcessPath(pid));
             if (name == ActiveName) return false;
             ActiveName = name;
             return true;
         }
+
+        // Jendela yang boleh ditutup/diminimalkan/di-zoom dari bilah menu. Desktop dan taskbar tidak termasuk
+        // (perintah tutup ke desktop memunculkan dialog matikan Windows).
+        public static IntPtr MenuTarget()
+        {
+            IntPtr h = LastForeign;
+            if (h == IntPtr.Zero || !Native.IsWindow(h)) return IntPtr.Zero;
+            string cls = Native.ClassOf(h);
+            return cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ? IntPtr.Zero : h;
+        }
+        public static bool IsMine(uint pid) { return pid == _myPid; }
 
         public static string NameOf(string exe)
         {
@@ -1380,8 +1406,8 @@ namespace LiquidMac
         {
             return delegate
             {
-                IntPtr h = Windows.LastForeign;
-                if (h == IntPtr.Zero || !Native.IsWindow(h)) return;
+                IntPtr h = Windows.MenuTarget();
+                if (h == IntPtr.Zero) return;
                 if (cmd == Native.SW_MAXIMIZE && Native.IsZoomed(h)) Native.ShowWindow(h, Native.SW_RESTORE);
                 else if (cmd == Native.SW_MINIMIZE) WinAnim.MinimizeQuiet(h);   // tanpa memunculkan taskbar
                 else Native.ShowWindow(h, cmd);
@@ -1412,6 +1438,7 @@ namespace LiquidMac
                     {
                         IntPtr h = Windows.LastForeign; uint pid; Native.GetWindowThreadProcessId(h, out pid);
                         if (pid == 0) return;
+                        if (Windows.IsMine(pid)) { Native.PostMessage(h, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero); return; }   // Finder LiquidMac: tutup jendelanya, jangan matikan LiquidMac
                         if (MessageBox.Show(L.T("Paksa tutup ") + Windows.ActiveName + L.T("? Pekerjaan yang belum disimpan akan hilang."), "LiquidMac", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                             try { Process.GetProcessById((int)pid).Kill(); } catch (Exception ex) { Log.Write("kill: " + ex.Message); }
                     });
@@ -1429,7 +1456,7 @@ namespace LiquidMac
                     Menus.Add(m, L.T("Sembunyikan ") + Windows.ActiveName, Win(Native.SW_MINIMIZE));
                     Menus.Add(m, L.T("Tampilkan Desktop"), delegate { Native.Keys(Native.VK_LWIN, (byte)'D'); });
                     Menus.Sep(m);
-                    Menus.Add(m, L.T("Tutup ") + Windows.ActiveName, delegate { IntPtr h = Windows.LastForeign; if (h != IntPtr.Zero) Native.PostMessage(h, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero); });
+                    Menus.Add(m, L.T("Tutup ") + Windows.ActiveName, delegate { IntPtr h = Windows.MenuTarget(); if (h != IntPtr.Zero) Native.PostMessage(h, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero); });
                     break;
                 case "File":
                     Menus.Add(m, L.T("Baru    Ctrl+N"), Send(C, (byte)'N'));
@@ -1437,7 +1464,7 @@ namespace LiquidMac
                     Menus.Add(m, L.T("Simpan    Ctrl+S"), Send(C, (byte)'S'));
                     Menus.Add(m, L.T("Cetak...    Ctrl+P"), Send(C, (byte)'P'));
                     Menus.Sep(m);
-                    Menus.Add(m, L.T("Tutup Jendela"), delegate { IntPtr h = Windows.LastForeign; if (h != IntPtr.Zero) Native.PostMessage(h, 0x0112 /* WM_SYSCOMMAND */, (IntPtr)0xF060 /* SC_CLOSE */, IntPtr.Zero); });
+                    Menus.Add(m, L.T("Tutup Jendela"), delegate { IntPtr h = Windows.MenuTarget(); if (h != IntPtr.Zero) Native.PostMessage(h, 0x0112 /* WM_SYSCOMMAND */, (IntPtr)0xF060 /* SC_CLOSE */, IntPtr.Zero); });
                     break;
                 case "Edit":
                     Menus.Add(m, L.T("Urungkan    Ctrl+Z"), Send(C, (byte)'Z'));
@@ -1918,7 +1945,7 @@ namespace LiquidMac
                 _nScroll += Ui.Pf(1.1f); dirty = true;
                 if (_nNeed > 0 && _nScroll < _nNeed * 2 && _tick - _nStart < 60 * 12 && _hudLeft < 40) _hudLeft = 40;   // teks berjalan 2 kali (paling lama ~12 dtk), lalu kembali ke standby
             }
-            if (_hudLeft > 0) { _hudLeft--; dirty = true; if (_hudLeft == 0) { bool wasN = _hud == "notif"; _hud = null; if (wasN) NextNotif(); } }
+            if (_hudLeft > 0) { _hudLeft--; dirty = true; if (_hudLeft == 0) { bool wasN = _hud == "notif"; _hud = null; if (wasN || _nq.Count > 0) NextNotif(); } }
 
             int yOff = (Hidden || GlowOn || Skin == "notch") ? Offset : 0;   // cahaya notch butuh ruang di atas pil
             if (yOff != _yOff) { _yOff = yOff; Reposition(); }
@@ -2472,7 +2499,7 @@ namespace LiquidMac
                 }
                 else
                 {
-                    Glyphs.Draw(G, Glyphs.Bolt, _glS, new SolidBrush(Color.FromArgb(48, 209, 88)), ic);
+                    using (SolidBrush gb = new SolidBrush(Color.FromArgb(48, 209, 88))) Glyphs.Draw(G, Glyphs.Bolt, _glS, gb, ic);
                     label = ((int)Math.Round(_hudVal * 100)) + "%";
                     fill = Color.FromArgb(48, 209, 88);
                 }
@@ -3221,12 +3248,25 @@ namespace LiquidMac
 
         private int DropIndex(int x)
         {
-            int idx = 0;
-            for (int i = 0; i < _pinned.Count && i < _cx.Length; i++) if (x > _cx[i]) idx = i + 1;
+            // posisi di dock.txt: ikon terpisah per jendela dan pin yang sedang tidak tampil membuat urutan ikon berbeda dari urutan baris
+            List<string> l = DockStore.Load(); int idx = 0;
+            for (int i = 0; i < _items.Count && i < _cx.Length; i++)
+            {
+                if (x <= _cx[i] || !_items[i].Pinned) continue;
+                string en = _items[i].Entry;
+                int k = l.FindIndex(delegate (string s) { return string.Equals(s, en, StringComparison.OrdinalIgnoreCase); });
+                if (k >= 0) idx = k + 1;
+            }
             return idx;
         }
 
         public void AddEntry(string entry) { DockStore.Add(entry, -1); ReloadItems(); }
+
+        private void MoveEntry(string entry, int delta)
+        {
+            List<string> shown = new List<string>(); foreach (DockItem it in _pinned) shown.Add(it.Entry);
+            DockStore.Move(entry, delta, shown); ReloadItems();
+        }
 
         private int Slots { get { return _items.Count + 1; } }   // +1 = Tong Sampah
 
@@ -3513,9 +3553,9 @@ namespace LiquidMac
         private Bitmap LedLayer(Bitmap b)
         {
             if (b != null && b.Width == Bw && b.Height == Bh) return b;
-            if (b != null) b.Dispose();
             _ledOk = false;
-            Bitmap n = new Bitmap(Bw, Bh, PixelFormat.Format32bppPArgb); n.SetResolution(96f, 96f);
+            Bitmap n = new Bitmap(Bw, Bh, PixelFormat.Format32bppPArgb); n.SetResolution(96f, 96f);   // dibuat dulu: bila gagal, yang lama tetap utuh dan dicoba lagi
+            if (b != null) b.Dispose();
             return n;
         }
 
@@ -3895,8 +3935,8 @@ namespace LiquidMac
                 if (it.Pinned)
                 {
                     string entry = it.Entry;
-                    Menus.Add(m, L.T("Geser ke kiri"), delegate { DockStore.Move(entry, -1); ReloadItems(); });
-                    Menus.Add(m, L.T("Geser ke kanan"), delegate { DockStore.Move(entry, 1); ReloadItems(); });
+                    Menus.Add(m, L.T("Geser ke kiri"), delegate { MoveEntry(entry, -1); });
+                    Menus.Add(m, L.T("Geser ke kanan"), delegate { MoveEntry(entry, 1); });
                     Menus.Add(m, L.T("Hapus dari Dock"), delegate { DockStore.Remove(entry); ReloadItems(); });
                 }
                 else
@@ -4050,7 +4090,7 @@ namespace LiquidMac
                 it.Icon = MakeTile(ShellImage.Get(e, 256));
                 return it;
             }
-            if (!File.Exists(e)) return null;
+            if (!File.Exists(e)) { e = CurrentStorePath(e); if (e == null) return null; }
             if (e.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
             {
                 string target = ResolveTarget(e);
@@ -4071,6 +4111,37 @@ namespace LiquidMac
             }
             if (it.Target != null && it.Target.EndsWith("\\explorer.exe", StringComparison.OrdinalIgnoreCase)) it.Name = "Finder";
             return it;
+        }
+
+        // Aplikasi Store pindah folder setiap diperbarui (WindowsApps, folder Nama_1.2.3.0_x64__penerbit), jadi pin lama menunjuk
+        // folder yang sudah tidak ada. Cari folder versi yang terpasang sekarang; dock.txt tidak diubah.
+        private static string CurrentStorePath(string dead)
+        {
+            try
+            {
+                const string mark = @"\WindowsApps\";
+                int i = dead.IndexOf(mark, StringComparison.OrdinalIgnoreCase); if (i < 0) return null;
+                string rest = dead.Substring(i + mark.Length); int s = rest.IndexOf('\\'); if (s <= 0) return null;
+                string[] p = rest.Substring(0, s).Split('_'); if (p.Length != 5) return null;   // nama, versi, arsitektur, sumber daya, penerbit
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"))
+                {
+                    if (k == null) return null;
+                    foreach (string n in k.GetSubKeyNames())
+                    {
+                        string[] q = n.Split('_'); if (q.Length != 5) continue;
+                        bool same = true; foreach (int j in new int[] { 0, 2, 3, 4 }) if (!string.Equals(p[j], q[j], StringComparison.OrdinalIgnoreCase)) same = false;
+                        if (!same) continue;
+                        using (RegistryKey pk = k.OpenSubKey(n))
+                        {
+                            string root = pk == null ? null : pk.GetValue("PackageRootFolder") as string;
+                            if (string.IsNullOrEmpty(root)) continue;
+                            string f = Path.Combine(root, rest.Substring(s + 1)); if (File.Exists(f)) return f;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) { Log.Write("dock store: " + ex.Message); }
+            return null;
         }
 
         private static string ResolveTarget(string lnk)
@@ -4309,7 +4380,7 @@ namespace LiquidMac
         private void AutoUpdateCheck()
         {
             if (!Settings.Get("AutoUpdate", true)) return;
-            Updater.Check(_bar, delegate { if (Updater.Newer) Updater.Apply(_bar, ExitApp); });
+            Updater.Check(_bar, delegate { if (Updater.Newer && !Updater.GaveUp) Updater.Apply(_bar, delegate { Updater.CountTry(); ExitApp(); }); });
         }
 
         public void SetDockBg(string style) { Settings.SetS("DockBg", style); _dock.Invalidate2(); }
@@ -4461,6 +4532,7 @@ namespace LiquidMac
             {
                 CheckFullscreen();
                 if (_watchTicks % 2 == 0) _notch.CheckReminders();   // alarm pengingat tetap jalan walau notch tersembunyi
+                if (_watchTicks % 2 == 0) IslandTimer.Check();       // begitu juga timer yang habis saat ada aplikasi layar penuh
                 // island selalu di atas bilah menu
                 if (_notch.Visible) SetWindowPos(_notch.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13);
                 if (++_watchTicks % 16 == 0 && Settings.Get("CleanDesktop", false) && DesktopIcons.Visible) DesktopIcons.Visible = false;
@@ -4582,7 +4654,7 @@ namespace LiquidMac
         {
             try
             {
-                ProcessStartInfo si = new ProcessStartInfo("cmd.exe", "/c timeout /t 2 /nobreak >nul & start \"\" \"" + Application.ExecutablePath + "\"" + (args == null ? "" : " " + args));
+                ProcessStartInfo si = new ProcessStartInfo("cmd.exe", "/c timeout /t 2 /nobreak >nul & start \"\" \"" + Application.ExecutablePath + "\" --restart" + (args == null ? "" : " " + args));
                 si.CreateNoWindow = true; si.UseShellExecute = false; si.WindowStyle = ProcessWindowStyle.Hidden;
                 Process.Start(si);
             }
@@ -4702,7 +4774,7 @@ namespace LiquidMac
             List<Notif> l = NotifDb.Read(6);
             long max = _lastNotif;
             foreach (Notif n in l) if (n.Arrival > max) max = n.Arrival;
-            if (_lastNotif < 0) { _lastNotif = Math.Max(0, max); return; }
+            if (_lastNotif < 0) { _lastNotif = max > 0 ? max : DateTime.UtcNow.ToFileTimeUtc(); return; }   // kosong/gagal dibaca: mulai dari sekarang, jangan putar ulang notifikasi lama
             List<Notif> fresh = l.FindAll(delegate (Notif n) { return n.Arrival > _lastNotif; });
             _lastNotif = max;
             if (++_notifTicks % 30 == 0 && Settings.Get("MacBanners", true)) NotifDb.SuppressWindowsBanners();
@@ -4783,7 +4855,7 @@ namespace LiquidMac
 
         private void OnDisplayChanged(object s, EventArgs e)
         {
-            try { _bar.Reposition(); _notch.Reposition(); _dock.Reposition(); }
+            try { _bar.Reposition(); _notch.Reposition(); _dock.Reposition(); DesktopWidgetsForm.Relocate(); StickyNoteForm.Relocate(); }
             catch (Exception ex) { Log.Write("display: " + ex.Message); }
         }
 
@@ -5708,7 +5780,7 @@ namespace LiquidMac
 
         public static void RequestSettings() { if (SettingsRequested != null) SettingsRequested(); }
 
-        public const string Version = "1.7.78";
+        public const string Version = "1.7.79";
         public const string DonateUrl = "https://saweria.co/aashaf";
         public const string RepoUrl = "https://github.com/amarashaff/LiquidMac";
 
@@ -5719,7 +5791,7 @@ namespace LiquidMac
             bool quit = Array.Exists(args, delegate (string a) { return a.Equals("--exit", StringComparison.OrdinalIgnoreCase); });
             if (args.Length > 0 && args[0] == "--photos")   // aplikasi Foto (proses sendiri)
             {
-                try { Ui.Init(); Settings.Load(); string[] pf = new string[args.Length - 1]; Array.Copy(args, 1, pf, 0, pf.Length); PhotosApp.Run(pf); }
+                try { Settings.PhotosProcess = true; Ui.Init(); Settings.Load(); string[] pf = new string[args.Length - 1]; Array.Copy(args, 1, pf, 0, pf.Length); PhotosApp.Run(pf); }
                 catch (Exception ex) { Log.Write("photos: " + ex); }
                 return;
             }
@@ -5734,6 +5806,9 @@ namespace LiquidMac
             bool created;
             using (Mutex mutex = new Mutex(true, SnapshotDir != null ? "LiquidMacSnapshot" : "LiquidMacSingleInstance", out created))
             {
+                // RestartApp: proses lama bisa butuh lebih lama untuk keluar; tunggu gilirannya, jangan ikut berhenti
+                if (!created && Array.IndexOf(args, "--restart") >= 0)
+                    try { created = mutex.WaitOne(20000); } catch (AbandonedMutexException) { created = true; }
                 if (!created)
                 {
                     // sudah berjalan: buka jendela Pengaturan milik instance yang aktif

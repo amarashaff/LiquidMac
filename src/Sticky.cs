@@ -91,6 +91,7 @@ namespace LiquidMac
         public static void ClearDone()
         {
             List<StickyLine> ls = Parse(Raw());
+            if (ls.Count == 0) return;   // kosong atau berkas sedang tidak bisa dibaca: jangan ditimpa
             ls.RemoveAll(delegate(StickyLine l) { return l.Todo && l.Done; });
             SaveRaw(Join(ls));
         }
@@ -128,6 +129,7 @@ namespace LiquidMac
             StickyNoteForm f = _f; _f = null;
             if (f != null && !f.IsDisposed) try { f.Close(); f.Dispose(); } catch { }
         }
+        public static void Relocate() { if (_f != null && !_f.IsDisposed) _f.Reposition(); }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string c, string t);
         [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")] private static extern IntPtr SetLongPtr64(IntPtr h, int i, IntPtr v);

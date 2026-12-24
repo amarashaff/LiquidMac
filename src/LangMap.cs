@@ -773,6 +773,12 @@ namespace LiquidMac
             m["Perbaikan bug"] = "Bug fixes";
             m["Mengerti"] = "Got it";
             m["Lihat catatan rilis lengkap"] = "See the full release notes";
+            m["sekarang"] = "now";
+            m["tersimpan"] = "saved";
+            m["nama tidak boleh berisi "] = "a name can't contain ";
+            m["Perekaman berhenti: "] = "Recording stopped: ";
+            m["Gagal memeriksa pembaruan."] = "Couldn't check for updates.";
+            m["Gagal memperbarui: "] = "Update failed: ";
             return m;
         }
     }

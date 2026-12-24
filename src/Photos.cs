@@ -2549,6 +2549,7 @@ namespace LiquidMac
         {
             if (_editing && _ed.Changed && Environment.GetEnvironmentVariable("LM_PHOTOS_SHOT") == null &&
                 MessageBox.Show(this, L.T("Buang perubahan yang belum disimpan?"), L.T("Foto"), MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) { e.Cancel = true; return; }
+            Settings.Load();   // pengaturan yang diganti di LiquidMac selama Foto terbuka jangan ditimpa nilai lama
             try { Settings.SetS("PhotosVolume", _vol.ToString("0.00", CultureInfo.InvariantCulture)); } catch { }
             base.OnFormClosing(e);
         }

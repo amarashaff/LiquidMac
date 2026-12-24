@@ -330,7 +330,7 @@ namespace LiquidMac
 
         private void GoBack() { if (_back.Count == 0) return; string p = _back[_back.Count - 1]; _back.RemoveAt(_back.Count - 1); _fwd.Add(_path); Navigate(p, false); }
         private void GoFwd() { if (_fwd.Count == 0) return; string p = _fwd[_fwd.Count - 1]; _fwd.RemoveAt(_fwd.Count - 1); _back.Add(_path); Navigate(p, false); }
-        private void GoUp() { DirectoryInfo d = Directory.GetParent(_path.TrimEnd('\\')); if (d != null) Navigate(d.FullName, true); }
+        private void GoUp() { if (_path.TrimEnd('\\').EndsWith(":")) return; DirectoryInfo d = Directory.GetParent(_path.TrimEnd('\\')); if (d != null) Navigate(d.FullName, true); }
 
         private List<FinderItem> ArcItems(string inner)
         {
@@ -386,7 +386,7 @@ namespace LiquidMac
         {
             using (FolderBrowserDialog d = new FolderBrowserDialog())
             {
-                d.SelectedPath = Path.GetDirectoryName(_arc.File);
+                d.SelectedPath = ArchiveFs.HomeDir(_arc.File);
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 List<string> real = ArcReal(paths);
                 if (real.Count > 0) FileOp(FO_COPY, real, d.SelectedPath);
@@ -437,7 +437,9 @@ namespace LiquidMac
             if (words.Length > 0) v.AddRange(_found);   // hasil dari subfolder
             FillAges(v);
             v.Sort(SortCmp(_sortKey, _sortDesc));
+            string anchor = _anchor >= 0 && _anchor < _view.Count ? _view[_anchor].Path : null;
             _view = v;
+            _anchor = anchor == null ? -1 : IndexOfPath(anchor);   // jangkar Shift+klik mengikuti berkasnya, bukan nomor barisnya
             _hoverIdx = -1;
         }
 
@@ -1401,8 +1403,21 @@ namespace LiquidMac
             string nn = _rename.Text.Trim(); _rename.Visible = false; Unfocus();
             if (commit && nn.Length > 0 && nn != Path.GetFileName(oldP))
             {
-                string np = Path.Combine(Path.GetDirectoryName(oldP), nn);
-                try { if (Directory.Exists(oldP)) Directory.Move(oldP, np); else File.Move(oldP, np); FoundRenamed(oldP, np); Load(); SelectOnly(IndexOfPath(np)); }
+                try
+                {
+                    if (nn.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) throw new IOException(L.T("nama tidak boleh berisi ") + "\\ / : * ? \" < > |");   // termasuk garis miring, yang tadinya memindahkan berkas
+                    string np = Path.Combine(Path.GetDirectoryName(oldP), nn);
+                    if (!Directory.Exists(oldP)) File.Move(oldP, np);
+                    else if (!string.Equals(oldP, np, StringComparison.OrdinalIgnoreCase)) Directory.Move(oldP, np);
+                    else
+                    {
+                        // hanya beda huruf besar/kecil: Directory.Move menolaknya, jadi lewat nama sementara
+                        string t = oldP + "." + Guid.NewGuid().ToString("N").Substring(0, 8);
+                        Directory.Move(oldP, t);
+                        try { Directory.Move(t, np); } catch { Directory.Move(t, oldP); throw; }
+                    }
+                    FoundRenamed(oldP, np); Load(); SelectOnly(IndexOfPath(np));
+                }
                 catch (Exception ex) { MessageBox.Show(this, L.T("Tidak bisa mengganti nama: ") + ex.Message, "Finder"); }
             }
             Invalidate();
@@ -1426,7 +1441,7 @@ namespace LiquidMac
                 }
                 string arcFile = _arc.File;
                 Menus.Add(m, L.T("Ekstrak Semua"), delegate { ExtractHere(arcFile); });
-                Menus.Add(m, L.T("Tutup Arsip"), delegate { Navigate(Path.GetDirectoryName(arcFile), true); });
+                Menus.Add(m, L.T("Tutup Arsip"), delegate { Navigate(ArchiveFs.HomeDir(arcFile), true); });
                 m.Show(this, at);
                 return;
             }
@@ -1500,7 +1515,7 @@ namespace LiquidMac
                 }
                 List<string> s = Selected();
                 if (_arc != null) s = ArcReal(s);
-                if (s.Count > 0) { StringCollection sc = new StringCollection(); sc.AddRange(s.ToArray()); DataObject d = new DataObject(); d.SetFileDropList(sc); DoDragDrop(d, _arc != null ? DragDropEffects.Copy : DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link); _dirty = true; }
+                if (s.Count > 0) { StringCollection sc = new StringCollection(); sc.AddRange(s.ToArray()); DataObject d = new DataObject(); d.SetFileDropList(sc); _dragOwn = true; try { DoDragDrop(d, _arc != null ? DragDropEffects.Copy : DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link); } finally { _dragOwn = false; } _dirty = true; }
                 return;
             }
             string side = null; foreach (KeyValuePair<string, RectangleF> kv in _sideHits) if (kv.Value.Contains(e.Location)) side = kv.Key;
@@ -1633,6 +1648,7 @@ namespace LiquidMac
             if (!Directory.Exists(dest)) { e.Effect = DragDropEffects.None; return; }   // isi arsip baca-saja
             bool same = f.Length > 0 && string.Equals(Path.GetPathRoot(f[0]), Path.GetPathRoot(dest), StringComparison.OrdinalIgnoreCase);
             e.Effect = (e.KeyState & 8) != 0 ? DragDropEffects.Copy : (e.KeyState & 4) != 0 ? DragDropEffects.Move : same ? DragDropEffects.Move : DragDropEffects.Copy;
+            if ((e.AllowedEffect & e.Effect) == 0 && (e.AllowedEffect & DragDropEffects.Copy) != 0) e.Effect = DragDropEffects.Copy;   // sumber hanya mengizinkan salin (mis. isi arsip)
         }
         protected override void OnDragDrop(DragEventArgs e)
         {
@@ -1645,12 +1661,20 @@ namespace LiquidMac
             foreach (string s in f) if (!string.Equals(Path.GetDirectoryName(s), dest, StringComparison.OrdinalIgnoreCase) && !string.Equals(s, dest, StringComparison.OrdinalIgnoreCase)) src.Add(s);
             if (src.Count > 0) FileOp(e.Effect == DragDropEffects.Move ? FO_MOVE : FO_COPY, src, dest);
         }
+        private bool _dragOwn;   // sedang menyeret berkas dari jendela ini
+        // Folder tujuan di bawah kursor; null = tidak bisa dijatuhkan di sini.
         private string DropTarget(Point p)
         {
             int i = HitItem(p);
             if (i >= 0 && _view[i].IsDir) return _view[i].Path;
             int tb = TabAt(p); if (tb >= 0 && tb != _tab) return _tabs[tb].Path;   // jatuhkan di tab lain = pindah ke folder tab itu
-            foreach (KeyValuePair<string, RectangleF> kv in _sideHits) if (kv.Value.Contains(p) && Directory.Exists(kv.Key)) return kv.Key;
+            foreach (KeyValuePair<string, RectangleF> kv in _sideHits) if (kv.Value.Contains(p)) return Directory.Exists(kv.Key) ? kv.Key : null;   // baris yang bukan folder (Tong Sampah) bukan tujuan
+            if (_mode == "column")   // kolom induk: folder di bawah kursor, atau folder kolom itu sendiri
+            {
+                foreach (KeyValuePair<string, RectangleF> kv in _colHits) if (kv.Value.Contains(p) && Directory.Exists(kv.Key)) return kv.Key;
+                foreach (KeyValuePair<string, RectangleF> kv in _colAreas) if (kv.Value.Contains(p) && !string.Equals(kv.Key.TrimEnd('\\'), _path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return kv.Key;
+            }
+            if (_dragOwn && _query.Length > 0) return null;   // hasil pencarian berasal dari macam-macam subfolder: dilepas di tempat kosong tidak boleh memindahkannya
             return _path;
         }
 
@@ -1691,7 +1715,8 @@ namespace LiquidMac
                 List<string> del = Selected();
                 // Tampilan Kolom: klik folder langsung membukanya, jadi yang "terpilih" adalah folder yang sedang dibuka itu sendiri.
                 // Naik ke induknya dulu (pemantau folder dilepas), pilih folder itu, lalu hapus.
-                if (del.Count == 0 && _mode == "column" && _arc == null && _path != null && !string.Equals(_path.TrimEnd('\\'), (_colRoot ?? _path).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                // _sel masih berisi berkas yang baru saja dihapus: Delete kedua tidak boleh ikut membuang folder yang sedang dibuka.
+                if (del.Count == 0 && _sel.Count == 0 && _mode == "column" && _arc == null && _path != null && !string.Equals(_path.TrimEnd('\\'), (_colRoot ?? _path).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                 {
                     string cur = _path.TrimEnd('\\'); string up = Path.GetDirectoryName(cur);
                     if (!string.IsNullOrEmpty(up)) { Navigate(up, true); SelectOnly(IndexOfPath(cur)); del = Selected(); }

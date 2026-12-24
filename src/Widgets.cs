@@ -235,6 +235,7 @@ namespace LiquidMac
             DesktopWidgetsForm f = _f; _f = null;
             if (f != null && !f.IsDisposed) try { f.Close(); f.Dispose(); } catch { }
         }
+        public static void Relocate() { if (_f != null && !_f.IsDisposed) _f.Reposition(); }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string c, string t);
         [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")] private static extern IntPtr SetLongPtr64(IntPtr h, int i, IntPtr v);

@@ -454,7 +454,7 @@ namespace LiquidMac
                     if (wait > 0) Thread.Sleep(Math.Min(wait, 34));
                 }
             }
-            catch (Exception ex) { Log.Write("rec video: " + ex); _run = false; Post(delegate { Fail("Perekaman berhenti: " + ex.Message); Stop(); }); }
+            catch (Exception ex) { Log.Write("rec video: " + ex); _run = false; Post(delegate { Fail(L.T("Perekaman berhenti: ") + ex.Message); Stop(); }); }
             finally
             {
                 SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem); ReleaseDC(IntPtr.Zero, scr);

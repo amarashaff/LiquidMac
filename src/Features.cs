@@ -550,7 +550,7 @@ namespace LiquidMac
         public static string Ago(DateTime t)
         {
             TimeSpan d = DateTime.Now - t;
-            if (d.TotalMinutes < 1) return "sekarang";
+            if (d.TotalMinutes < 1) return L.T("sekarang");
             if (d.TotalMinutes < 60) return ((int)d.TotalMinutes) + L.T(" mnt lalu");
             if (d.TotalHours < 24) return ((int)d.TotalHours) + L.T(" jam lalu");
             return t.ToString("d MMM HH.mm", L.Culture);
@@ -642,25 +642,27 @@ namespace LiquidMac
             }
         }
 
-        private static bool _noBrightness;
+        // Gagal dibaca (tutup laptop sedang tertutup, WMI belum siap saat Windows mulai): coba lagi semenit kemudian, jangan menyerah sampai dimulai ulang.
+        private static DateTime _noBrightnessAt = DateTime.MinValue;
+        private static bool NoBrightness { get { return (DateTime.UtcNow - _noBrightnessAt).TotalSeconds < 60; } }
 
         public static int Brightness
         {
             get
             {
-                if (_noBrightness) return -1;
+                if (NoBrightness) return -1;
                 try
                 {
                     using (ManagementObjectSearcher s = new ManagementObjectSearcher("root\\WMI", "SELECT CurrentBrightness FROM WmiMonitorBrightness"))
                         foreach (ManagementObject o in s.Get()) return Convert.ToInt32(o["CurrentBrightness"]);
                 }
                 catch { }
-                _noBrightness = true;
+                _noBrightnessAt = DateTime.UtcNow;
                 return -1;
             }
             set
             {
-                if (_noBrightness) return;
+                if (NoBrightness) return;
                 try
                 {
                     using (ManagementObjectSearcher s = new ManagementObjectSearcher("root\\WMI", "SELECT * FROM WmiMonitorBrightnessMethods"))
@@ -1295,7 +1297,7 @@ namespace LiquidMac
             {
                 float cy = sb.Bottom + Ui.Pf(14), chH = Ui.Pf(28), gap = Ui.Pf(8);
                 float[] wd = new float[3]; float tot = 0;
-                for (int k = 0; k < 3; k++) { wd[k] = g.MeasureString(CatNames[k], _chipB).Width + Ui.Pf(26); tot += wd[k] + (k > 0 ? gap : 0); }
+                for (int k = 0; k < 3; k++) { wd[k] = g.MeasureString(L.T(CatNames[k]), _chipB).Width + Ui.Pf(26); tot += wd[k] + (k > 0 ? gap : 0); }
                 float x = W / 2f - tot / 2f;
                 for (int k = 0; k < 3; k++)
                 {
@@ -1308,7 +1310,7 @@ namespace LiquidMac
                         if (!on) using (Pen pn = new Pen(Color.FromArgb(70, 255, 255, 255))) g.DrawPath(pn, cp);
                     }
                     using (StringFormat cf = new StringFormat()) using (SolidBrush tb2 = new SolidBrush(on ? Color.FromArgb(255, 25, 25, 32) : Color.FromArgb(235, 255, 255, 255)))
-                    { cf.Alignment = cf.LineAlignment = StringAlignment.Center; g.DrawString(CatNames[k], on ? _chipB : _chip, tb2, r, cf); }
+                    { cf.Alignment = cf.LineAlignment = StringAlignment.Center; g.DrawString(L.T(CatNames[k]), on ? _chipB : _chip, tb2, r, cf); }
                     x += wd[k] + gap;
                 }
             }
@@ -1886,7 +1888,7 @@ namespace LiquidMac
                 sf.Trimming = StringTrimming.EllipsisWord;
                 sf.FormatFlags = StringFormatFlags.LineLimit;
                 G.DrawString(_n.App.ToUpperInvariant(), _app, soft, x, y);
-                string now = "sekarang";
+                string now = L.T("sekarang");
                 SizeF ns = G.MeasureString(now, _app);
                 G.DrawString(now, _app, soft, r.Right - Ui.Pf(14) - ns.Width, y);
                 G.DrawString(_n.Title ?? "", _title, white, new RectangleF(x, y + Ui.Pf(17), tw, _title.GetHeight(G) + 2), sf);
@@ -1918,6 +1920,7 @@ namespace LiquidMac
         private static IntPtr _hook = IntPtr.Zero;
         private static Proc _proc;
         private static bool _winDown, _other;
+        private static int _winAt;
         private static Control _invoker;
         private static Action _onWin;
         private static Action<int> _onVol;
@@ -1968,7 +1971,8 @@ namespace LiquidMac
                 {
                     if (k.vk == 0x5B || k.vk == 0x5C)
                     {
-                        if (down && !_winDown) { _winDown = true; _other = false; }
+                        // Setelah Win+L pelepasan tombolnya tidak pernah sampai ke sini; jeda panjang antar tekanan = tekanan baru, bukan tombol yang ditahan.
+                        if (down) { if (!_winDown || k.time - _winAt > 1500) { _winDown = true; _other = false; } _winAt = k.time; }
                         else if (up && _winDown)
                         {
                             _winDown = false;
@@ -2034,13 +2038,15 @@ namespace LiquidMac
             Save(l);
         }
 
-        public static void Move(string entry, int delta)
+        // shown: entri yang tampil di Dock; pin yang aplikasinya sudah tidak ada dilompati.
+        public static void Move(string entry, int delta, List<string> shown)
         {
             List<string> l = Load();
             int i = l.FindIndex(delegate (string s) { return string.Equals(s, entry, StringComparison.OrdinalIgnoreCase); });
             if (i < 0) return;
-            int j = Math.Max(0, Math.Min(l.Count - 1, i + delta));
-            if (i == j) return;
+            int j = i + delta;
+            while (j >= 0 && j < l.Count && !shown.Contains(l[j])) j += delta;
+            if (j < 0 || j >= l.Count) return;
             string v = l[i]; l.RemoveAt(i); l.Insert(j, v);
             Save(l);
         }

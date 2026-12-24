@@ -80,6 +80,15 @@ namespace LiquidMac
         private static readonly Dictionary<string, ArcListing> Cache = new Dictionary<string, ArcListing>(StringComparer.OrdinalIgnoreCase);
         private static readonly string TempRoot = Path.Combine(Path.GetTempPath(), "LiquidMac-arc");
         private static bool _swept;
+        private static readonly Dictionary<string, string> Homes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        // Folder tempat arsip berada. Arsip di dalam arsip dibuka dari folder sementara (dihapus setelah 2 hari),
+        // jadi untuknya dipakai folder arsip terluar.
+        public static string HomeDir(string file)
+        {
+            lock (Cache) foreach (KeyValuePair<string, string> kv in Homes) if (file.StartsWith(kv.Key + "\\", StringComparison.OrdinalIgnoreCase)) return kv.Value;
+            return Path.GetDirectoryName(file);
+        }
 
         public static bool IsArchive(string path)
         {
@@ -140,6 +149,8 @@ namespace LiquidMac
             ArcListing a = new ArcListing();
             a.File = file; a.Stamp = stamp;
             a.Temp = Path.Combine(TempRoot, Guid.NewGuid().ToString("N"));
+            string home = HomeDir(file);
+            lock (Cache) Homes[a.Temp] = home;
             a.Engine = EngineFor(file);
             if (a.Engine == "zip") ListZip(a);
             else if (a.Engine == "tar") TarWalk(file, delegate (string n, long s, DateTime m, bool d, Stream data) { a.Add(n, s, m, d); });
@@ -317,7 +328,7 @@ namespace LiquidMac
             private readonly Stream _s; private long _left;
             public Bounded(Stream s, long n) { _s = s; _left = n; }
             public void Drain() { Skip(_s, _left); _left = 0; }
-            public override int Read(byte[] b, int o, int c) { if (_left <= 0) return 0; int k = _s.Read(b, o, (int)Math.Min(c, _left)); _left -= k; return k; }
+            public override int Read(byte[] b, int o, int c) { if (_left <= 0) return 0; int k = _s.Read(b, o, (int)Math.Min(c, _left)); if (k <= 0 && c > 0) throw new EndOfStreamException("truncated archive"); _left -= k; return k; }
             public override bool CanRead { get { return true; } }
             public override bool CanSeek { get { return false; } }
             public override bool CanWrite { get { return false; } }
@@ -433,7 +444,8 @@ namespace LiquidMac
         {
             Directory.CreateDirectory(dest);
             string o;
-            RunTool(BsdTar(), "-xf \"" + a.File + "\" -C \"" + dest + "\"", Encoding.Default, out o);
+            int code = RunTool(BsdTar(), "-xf \"" + a.File + "\" -C \"" + dest + "\"", Encoding.Default, out o);
+            if (code != 0 && Directory.GetFileSystemEntries(dest).Length == 0) throw new InvalidDataException("tar exit " + code);   // tidak ada yang terekstrak (mis. berkata sandi)
         }
 
         // ---------- ekstrak ----------
@@ -474,7 +486,7 @@ namespace LiquidMac
             string name = Path.GetFileName(file);
             foreach (string e in new string[] { ".tar.gz", ".tgz", ".tar", ".zip", ".rar" })
                 if (name.EndsWith(e, StringComparison.OrdinalIgnoreCase)) { name = name.Substring(0, name.Length - e.Length); break; }
-            string dir = Path.GetDirectoryName(file), p = Path.Combine(dir, name);
+            string dir = HomeDir(file), p = Path.Combine(dir, name);
             int n = 2;
             while (Directory.Exists(p) || System.IO.File.Exists(p)) p = Path.Combine(dir, name + " " + n++);
             return p;

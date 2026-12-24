@@ -26,6 +26,10 @@ namespace LiquidMac
         // Tambahkan baris baru di ATAS pada setiap rilis yang terasa oleh pengguna (fix = true untuk perbaikan bug).
         // Rilis tanpa baris di sini tidak memunculkan popup.
         private static readonly Item[] Notes = {
+            new Item("1.7.80", true, "Data foto tetap ada", "Timpa di Foto kini mempertahankan tanggal, lokasi, dan data kamera.",
+                "Photo details are kept", "Overwriting in Photos now keeps the date, location, and camera details."),
+            new Item("1.7.80", true, "Jendela admin bisa ditutup lagi", "Task Manager dan aplikasi admin lain memakai tombol aslinya.",
+                "Admin windows close again", "Task Manager and other admin apps now use their own buttons."),
             new Item("1.7.79", true, "Tetap ringan berhari-hari", "Jendela yang sudah ditutup tidak lagi menyisakan beban di latar belakang.",
                 "Stays light for days", "Closed windows no longer leave work running in the background."),
             new Item("1.7.79", true, "Finder lebih aman", "Delete dua kali di tampilan kolom tidak lagi membuang folder yang sedang dibuka, dan hasil pencarian tidak pindah tanpa sengaja.",

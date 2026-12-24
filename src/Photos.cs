@@ -411,7 +411,13 @@ namespace LiquidMac
             string dir = Path.GetDirectoryName(src);
             string dst = overwrite && ImageIO.CanOverwrite(src) ? src : PhotosApp.Unique(dir, Path.GetFileNameWithoutExtension(src) + " (" + L.T("diedit") + ")", ext);
             string tmp = dst + ".lmtmp";
-            using (Bitmap o = ed.Render(full)) ImageIO.Save(o, tmp, ext);
+            using (Bitmap o = ed.Render(full))
+            {
+                ImageIO.Save(o, tmp, ext);
+                if (dst == src) try { PhotoMeta.Carry(src, tmp, ext, o); } catch (Exception ex) { Log.Write("photos meta: " + ex); }
+            }
+            // Ganti sekaligus: tanggal dibuat dan izin berkas asli tetap. Bila drive tidak mendukung, cara lama di bawah.
+            if (dst == src) try { File.Replace(tmp, dst, null); return dst; } catch (Exception ex) { if (!File.Exists(tmp)) throw; Log.Write("photos replace: " + ex.Message); }
             if (File.Exists(dst)) File.Delete(dst);
             File.Move(tmp, dst);
             return dst;

@@ -860,6 +860,13 @@ namespace LiquidMac
             _forms.Clear();
         }
 
+        // Jendela aplikasi yang berjalan sebagai admin (Task Manager) menolak perintah dari LiquidMac: tombol tiruan tidak akan
+        // berfungsi, jadi tombol aslinya dibiarkan terlihat. Diuji dengan pesan yang tidak berarti apa-apa bagi jendela lain.
+        [DllImport("user32.dll", EntryPoint = "PostMessageW", SetLastError = true)] private static extern bool PostProbe(IntPtr h, uint m, IntPtr w, IntPtr l);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string s);
+        private static readonly uint Probe = RegisterWindowMessage("LiquidMacProbe");
+        private static bool Blocked(IntPtr h) { return Probe != 0 && !PostProbe(h, Probe, IntPtr.Zero, IntPtr.Zero) && Marshal.GetLastWin32Error() == 5 /* ACCESS_DENIED */; }
+
         private void Scan()
         {
             HashSet<IntPtr> seen = new HashSet<IntPtr>();
@@ -883,6 +890,7 @@ namespace LiquidMac
                 string cls = Native.ClassOf(h);
                 if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Windows.UI.Core.CoreWindow") return true;
                 Native.RECT r, r2;
+                if (!_forms.ContainsKey(h) && Blocked(h)) return true;
                 if (!TrafficLightForm.Geometry(h, out r, out r2)) { if (Environment.GetEnvironmentVariable("LIQUIDMAC_DEBUG") == "1") Log.Write("lights skip rect " + cls + " " + h); return true; }
                 seen.Add(h);
                 return true;
